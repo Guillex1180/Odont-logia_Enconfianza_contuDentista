@@ -11,6 +11,12 @@ const TEST_PASSWORD = 'clave-de-prueba-local';
 process.env.DEMO_PASSWORD = TEST_PASSWORD;
 process.env.JWT_SECRET = 'secreto-de-prueba-local';
 process.env.SHOW_OTP_ON_SCREEN = 'true';
+// Esquema propio, como al compartir la base gratuita de Almina en Render.
+// Nota: pg-mem acepta CREATE SCHEMA pero ignora search_path (las tablas
+// caen en public solo dentro de esta prueba); en PostgreSQL real el
+// parámetro de arranque `options: -c search_path=dental,public` se aplica
+// a cada conexión del pool y las tablas sí quedan en el esquema dental.
+process.env.DB_SCHEMA = 'dental';
 process.env.PORT = '3107';
 
 require('./server/index.js');
@@ -102,6 +108,17 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
     check('auditoría registra acciones', r.status === 200 && r.d.length > 0);
     r = await j('/');
     check('frontend servido', r.status === 200 && String(r.d).includes('Dental Intelligence'));
+    // Esquema propio (DB_SCHEMA=dental): la app arrancó y respondió con el
+    // esquema definido (toda la suite corrió así) y el esquema se creó.
+    const dbModule = require('./server/db');
+    let schemaCreated = false;
+    try { schemaCreated = !!db.getSchema('dental'); } catch { schemaCreated = false; }
+    check('DB_SCHEMA=dental activo y esquema creado al arrancar',
+      dbModule.DB_SCHEMA === 'dental' && schemaCreated);
+    let invalidRejected = false;
+    try { dbModule.parseDbSchema('dental; DROP TABLE users'); } catch { invalidRejected = true; }
+    check('DB_SCHEMA inválido se rechaza (anti-inyección) y vacío = esquema por defecto',
+      invalidRejected && dbModule.parseDbSchema('') === null && dbModule.parseDbSchema(undefined) === null);
     const fails = results.filter(x => !x).length;
     console.log(fails === 0 ? '\nTODAS LAS PRUEBAS PASARON' : `\n${fails} PRUEBAS FALLARON`);
     process.exit(fails === 0 ? 0 : 1);
