@@ -1,4 +1,13 @@
 // Siembra de datos 100% ficticios. Cuentas demo solo si DEMO_PASSWORD está definida.
+//
+// SEED_DEMO=false: modo limpio y vacío. NO se siembran pacientes, citas,
+// presupuestos, inventario ni las 14 cuentas demo; solo se crea la cuenta
+// administradora inicial (Valeria Montes, contraseña desde DEMO_PASSWORD)
+// y la configuración básica del centro, para entrar y empezar de cero.
+// Ojo: SEED_DEMO=false por sí solo no borra datos ya existentes; para
+// limpiar una base con datos hay que combinarlo una vez con
+// RESET_DENTAL_DB=true + DB_SCHEMA=dental (ver db.js) y luego quitar el reset.
+// Si SEED_DEMO no es "false", comportamiento demo de siempre.
 const crypto = require('crypto');
 const { pool } = require('./db');
 
@@ -26,7 +35,41 @@ const USERS = [
 const FIRST = ['Renata','Mateo','Valentina','Santiago','Isabella','Sebastián','Camila','Leonardo','Fernanda','Diego','Lucía','Emiliano','Sofía','Alejandro','Mariana','Gabriel','Ximena','Rodrigo','Natalia','Andrés','Paola','Jorge','Daniela','Miguel','Alejandra'];
 const LAST = ['González Méndez','Hernández Ruiz','Martínez López','García Torres','Pérez Sánchez','Rodríguez Díaz','Flores Morales','Vázquez Cruz','Reyes Ortiz','Jiménez Navarro'];
 
+const ADMIN_USER = USERS[0]; // Valeria Montes, administradora inicial
+
+// Solo el valor exacto "false" (sin importar mayúsculas/espacios) apaga la demo.
+function seedDemoEnabled(raw) {
+  return String(raw ?? '').trim().toLowerCase() !== 'false';
+}
+
+async function upsertUser([email, name, role, specialty], patientId, password) {
+  const salt = crypto.randomBytes(16).toString('hex');
+  await pool.query(
+    `INSERT INTO users (email, name, role, specialty, patient_id, password_hash, password_salt)
+     VALUES ($1,$2,$3,$4,$5,$6,$7)
+     ON CONFLICT (email) DO UPDATE SET name=EXCLUDED.name, role=EXCLUDED.role,
+       specialty=EXCLUDED.specialty, patient_id=EXCLUDED.patient_id,
+       password_hash=EXCLUDED.password_hash, password_salt=EXCLUDED.password_salt`,
+    [email, name, role, specialty, patientId, hashPassword(password, salt), salt]);
+}
+
+// Modo limpio (SEED_DEMO=false): sin datos demo, solo administradora inicial
+// y configuración básica del centro (la fila settings con valores por defecto).
+async function seedClean() {
+  await pool.query('INSERT INTO settings (id) VALUES (1) ON CONFLICT (id) DO NOTHING');
+  const password = process.env.DEMO_PASSWORD;
+  if (!password) {
+    console.warn('[SEED] SEED_DEMO=false pero DEMO_PASSWORD no definida: base vacía y SIN cuenta ' +
+      'administradora, nadie podrá entrar. Define DEMO_PASSWORD y reinicia.');
+    return;
+  }
+  await upsertUser(ADMIN_USER, null, password);
+  console.log(`[SEED] Modo limpio (SEED_DEMO=false): sin datos de demostración; ` +
+    `solo la administradora inicial ${ADMIN_USER[0]} (contraseña desde DEMO_PASSWORD).`);
+}
+
 async function seed() {
+  if (!seedDemoEnabled(process.env.SEED_DEMO)) return seedClean();
   const existing = await pool.query('SELECT COUNT(*)::int AS n FROM patients');
   let patientIds = [];
   if (existing.rows[0].n === 0) {
@@ -130,18 +173,10 @@ async function seed() {
     console.warn('[SEED] DEMO_PASSWORD no definida: no se crearon cuentas demo. Defínela en las variables de entorno y reinicia.');
     return;
   }
-  for (const [email, name, role, specialty] of USERS) {
-    const salt = crypto.randomBytes(16).toString('hex');
-    await pool.query(
-      `INSERT INTO users (email, name, role, specialty, patient_id, password_hash, password_salt)
-       VALUES ($1,$2,$3,$4,$5,$6,$7)
-       ON CONFLICT (email) DO UPDATE SET name=EXCLUDED.name, role=EXCLUDED.role,
-         specialty=EXCLUDED.specialty, patient_id=EXCLUDED.patient_id,
-         password_hash=EXCLUDED.password_hash, password_salt=EXCLUDED.password_salt`,
-      [email, name, role, specialty, role === 'patient' ? (patientIds[0] || null) : null,
-       hashPassword(password, salt), salt]);
+  for (const user of USERS) {
+    await upsertUser(user, user[2] === 'patient' ? (patientIds[0] || null) : null, password);
   }
   console.log(`[SEED] Cuentas demo listas: ${USERS.length} roles (contraseña desde DEMO_PASSWORD).`);
 }
 
-module.exports = { seed, hashPassword, USERS };
+module.exports = { seed, seedClean, seedDemoEnabled, hashPassword, USERS, ADMIN_USER };

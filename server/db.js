@@ -7,6 +7,14 @@
 // así TODAS las consultas, migraciones y la siembra —que usan nombres de
 // tabla sin calificar— operan dentro del esquema dental. Sin DB_SCHEMA se
 // usa el esquema por defecto, como antes.
+//
+// RESET_DENTAL_DB=true (limpieza única, opcional): solo al arrancar y solo
+// si DB_SCHEMA está definido y validado, elimina ese esquema completo
+// (DROP SCHEMA IF EXISTS ... CASCADE), lo recrea y migra tablas vacías.
+// Sin DB_SCHEMA no borra nada. QUITA la variable después de usarla: si se
+// queda en true, cada reinicio vuelve a borrar el esquema de Dental.
+// Combinado con SEED_DEMO=false (ver seed.js) deja la base limpia y vacía,
+// solo con la cuenta administradora inicial.
 const { Pool } = require('pg');
 
 // Solo letras, números y guion bajo (sin empezar con número), máx. 63
@@ -23,6 +31,31 @@ function parseDbSchema(raw) {
 
 const DB_SCHEMA = parseDbSchema(process.env.DB_SCHEMA);
 
+// Esquemas que jamás se pueden resetear: borrar public (o los del sistema)
+// en una base compartida destruiría los datos de la otra app (Almina).
+const PROTECTED_SCHEMAS = new Set(['public', 'pg_catalog', 'information_schema']);
+
+// Decide si el reset procede. Pura y testeable: no toca la base.
+// Devuelve { action: 'drop'|'refuse'|'off', schema, reason }.
+function resetDecision(rawReset, rawSchema) {
+  const requested = String(rawReset ?? '').trim().toLowerCase() === 'true';
+  if (!requested) return { action: 'off', schema: null, reason: 'RESET_DENTAL_DB no es "true"' };
+  let schema;
+  try { schema = parseDbSchema(rawSchema); } catch (e) {
+    return { action: 'refuse', schema: null, reason: e.message };
+  }
+  if (!schema) {
+    return { action: 'refuse', schema: null,
+      reason: 'RESET_DENTAL_DB=true pero DB_SCHEMA no está definido: no se borra nada. ' +
+        'Define DB_SCHEMA=dental para limpiar solo el esquema de Dental.' };
+  }
+  if (PROTECTED_SCHEMAS.has(schema) || schema.startsWith('pg_')) {
+    return { action: 'refuse', schema,
+      reason: `RESET_DENTAL_DB=true pero DB_SCHEMA=${schema} es un esquema protegido: no se borra nada.` };
+  }
+  return { action: 'drop', schema, reason: `limpieza del esquema ${schema}` };
+}
+
 const pool = new Pool({
   connectionString: process.env.DATABASE_URL,
   ssl: process.env.DATABASE_URL && /render\.com/.test(process.env.DATABASE_URL)
@@ -31,7 +64,29 @@ const pool = new Pool({
   ...(DB_SCHEMA ? { options: `-c search_path=${DB_SCHEMA},public` } : {}),
 });
 
+// Ejecuta el reset si RESET_DENTAL_DB=true y la decisión lo permite.
+// Solo elimina el esquema validado de DB_SCHEMA (nunca public ni sin
+// DB_SCHEMA) y lo recrea vacío; migrate() crea después las tablas.
+// Acepta dependencias inyectables para poder probarlo sin Postgres real
+// (pg-mem no soporta DROP SCHEMA ni search_path).
+async function resetSchemaIfRequested({ db = pool, env = process.env, logger = console } = {}) {
+  const decision = resetDecision(env.RESET_DENTAL_DB, env.DB_SCHEMA);
+  if (decision.action === 'off') return decision;
+  if (decision.action === 'refuse') {
+    logger.error(`[DB] RESET RECHAZADO: ${decision.reason}`);
+    return decision;
+  }
+  logger.warn(`[DB] RESET_DENTAL_DB=true: eliminando el esquema "${decision.schema}" completo ` +
+    '(solo Dental; no se toca ningún otro esquema de la base compartida).');
+  await db.query(`DROP SCHEMA IF EXISTS "${decision.schema}" CASCADE`);
+  await db.query(`CREATE SCHEMA IF NOT EXISTS "${decision.schema}"`);
+  logger.warn(`[DB] Esquema "${decision.schema}" recreado vacío. ` +
+    'IMPORTANTE: quita RESET_DENTAL_DB (o ponla en false) ahora, o cada reinicio volverá a borrarlo.');
+  return decision;
+}
+
 async function migrate() {
+  await resetSchemaIfRequested();
   if (DB_SCHEMA) {
     // Crear el esquema antes de cualquier tabla: las conexiones ya traen
     // search_path=<esquema>,public, y una vez que el esquema existe todas
@@ -122,4 +177,4 @@ async function audit(email, ip, action, details) {
   } catch (e) { console.error('audit failed', e.message); }
 }
 
-module.exports = { pool, migrate, audit, DB_SCHEMA, parseDbSchema };
+module.exports = { pool, migrate, audit, DB_SCHEMA, parseDbSchema, resetDecision, resetSchemaIfRequested };

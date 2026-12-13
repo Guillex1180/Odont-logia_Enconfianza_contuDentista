@@ -3,6 +3,9 @@
 // Secretos solo por variables de entorno: DATABASE_URL, DEMO_PASSWORD, JWT_SECRET.
 // DB_SCHEMA=dental (opcional) aísla las tablas en un esquema propio si la
 // base se comparte con otra app (ej. la base gratuita de Almina en Render).
+// SEED_DEMO=false deja la base vacía sin datos demo (solo administradora
+// inicial); RESET_DENTAL_DB=true limpia una vez solo el esquema de Dental
+// (quitar la variable después de usarla). Ver seed.js y db.js.
 const express = require('express');
 const crypto = require('crypto');
 const path = require('path');
