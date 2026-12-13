@@ -1,0 +1,467 @@
+'use strict';
+const $ = s => document.querySelector(s);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const money = n => '$' + Number(n || 0).toLocaleString('es-MX', { minimumFractionDigits: 2 });
+const dt = s => s ? new Date(s).toLocaleString('es-MX') : '';
+let session = JSON.parse(localStorage.getItem('dental-session') || 'null');
+let currentPatient = null, selectedTooth = '46', agendaMode = 'dia';
+
+async function api(path, opts = {}) {
+  const r = await fetch(path, {
+    method: opts.method || 'GET',
+    headers: { 'Content-Type': 'application/json',
+      ...(session ? { Authorization: 'Bearer ' + session.token } : {}) },
+    body: opts.body ? JSON.stringify(opts.body) : undefined,
+  });
+  const data = await r.json().catch(() => ({}));
+  if (r.status === 401 && session) { logout(); throw new Error('Sesión expirada'); }
+  if (!r.ok) throw new Error(data.error || 'Error ' + r.status);
+  return data;
+}
+function logout() {
+  session = null; localStorage.removeItem('dental-session');
+  $('#app').hidden = true; $('#login-view').hidden = false;
+  $('#otp-form').hidden = true; $('#login-form').hidden = false;
+}
+$('#logout').onclick = logout;
+
+// ---------- Login ----------
+async function loadAccounts() {
+  try {
+    const accounts = await api('/api/auth/accounts');
+    $('#accounts').innerHTML = accounts.map(a =>
+      `<button type="button" data-email="${esc(a.email)}">${esc(a.name)}<br>
+       <small>${esc(a.specialty || a.role)} · ${esc(a.email)}</small></button>`).join('');
+    document.querySelectorAll('#accounts button').forEach(b =>
+      b.onclick = () => { $('#email').value = b.dataset.email; $('#password').focus(); });
+  } catch { $('#accounts').innerHTML = '<p class="muted">Aún no hay cuentas: define DEMO_PASSWORD y reinicia el servicio.</p>'; }
+}
+$('#login-form').onsubmit = async e => {
+  e.preventDefault();
+  $('#login-error').hidden = true;
+  try {
+    const d = await api('/api/auth/login', { method: 'POST',
+      body: { email: $('#email').value, password: $('#password').value } });
+    $('#login-form').hidden = true; $('#otp-form').hidden = false;
+    if (d.test_code) {
+      $('#otp-test-code').hidden = false;
+      $('#otp-test-value').textContent = d.test_code;
+      $('#otp').value = d.test_code;
+    }
+  } catch (err) { $('#login-error').textContent = err.message; $('#login-error').hidden = false; }
+};
+$('#otp-form').onsubmit = async e => {
+  e.preventDefault();
+  $('#otp-error').hidden = true;
+  try {
+    const d = await api('/api/auth/verify', { method: 'POST',
+      body: { email: $('#email').value, code: $('#otp').value } });
+    session = d; localStorage.setItem('dental-session', JSON.stringify(d));
+    showApp();
+  } catch (err) { $('#otp-error').textContent = err.message; $('#otp-error').hidden = false; }
+};
+
+// ---------- Navegación ----------
+const VIEWS = [
+  ['panel', 'Panel', ['admin','director','dentist','reception','assistant','finance','inventory']],
+  ['agenda', 'Agenda', ['admin','director','dentist','reception','assistant']],
+  ['pacientes', 'Pacientes', ['admin','director','dentist','reception','assistant','finance']],
+  ['tratamientos', 'Tratamientos', ['admin','director','dentist','assistant']],
+  ['cirugias', 'Cirugías', ['admin','director','dentist','assistant']],
+  ['finanzas', 'Finanzas', ['admin','director','dentist','finance','reception']],
+  ['inventario', 'Inventario', ['admin','director','inventory','assistant']],
+  ['laboratorios', 'Laboratorios', ['admin','director','dentist','assistant','reception']],
+  ['seguimientos', 'Seguimientos', ['admin','director','dentist','reception','assistant']],
+  ['portal', 'Mi portal', ['patient']],
+  ['reportes', 'Reportes', ['admin','director','finance']],
+  ['config', 'Configuración', ['admin','director']],
+  ['auditoria', 'Auditoría', ['admin','director']],
+  ['integraciones', 'Integraciones futuras', ['admin','director','dentist','reception','assistant','finance','inventory','patient']],
+];
+function showApp() {
+  $('#login-view').hidden = true; $('#app').hidden = false;
+  $('#who').textContent = `${session.name} · ${session.specialty || session.role}`;
+  const views = VIEWS.filter(v => v[2].includes(session.role));
+  $('#nav').innerHTML = views.map(v =>
+    `<button data-view="${v[0]}">${v[1]}</button>`).join('');
+  document.querySelectorAll('#nav button').forEach(b =>
+    b.onclick = () => go(b.dataset.view));
+  go(session.role === 'patient' ? 'portal' : 'panel');
+}
+async function go(view) {
+  document.querySelectorAll('#nav button').forEach(b =>
+    b.classList.toggle('active', b.dataset.view === view));
+  const c = $('#content');
+  c.innerHTML = '<p class="muted">Cargando…</p>';
+  try { await RENDER[view](c); }
+  catch (e) { c.innerHTML = `<p class="error">${esc(e.message)}</p>`; }
+}
+const table = (heads, rows) => `<table><tr>${heads.map(h => `<th>${h}</th>`).join('')}</tr>${rows}</table>`;
+
+// ---------- Vistas ----------
+const RENDER = {
+  async panel(c) {
+    const d = await api('/api/dashboard');
+    const max = Math.max(1, ...d.citas_por_dia.map(x => x.n));
+    c.innerHTML = `<h1>Panel del centro</h1>
+    <div class="cards">
+      <div class="card"><div class="num">${d.pacientes}</div>Pacientes</div>
+      <div class="card"><div class="num">${d.citas_hoy}</div>Citas de hoy</div>
+      <div class="card"><div class="num">${money(d.cobrado)}</div>Cobrado</div>
+      <div class="card"><div class="num">${money(d.saldo)}</div>Saldo por cobrar</div>
+      <div class="card"><div class="num">${d.inventario_bajo}</div>Productos en nivel bajo</div>
+      <div class="card"><div class="num">${d.seguimientos_pendientes}</div>Seguimientos pendientes</div>
+    </div>
+    <div class="grid2">
+      <div class="card"><h2>Citas por día</h2>${d.citas_por_dia.map(x =>
+        `<p>${esc(x.day)} · ${x.n}</p><div class="bar"><i style="width:${x.n / max * 100}%"></i></div>`).join('')}</div>
+      <div class="card"><h2>Citas por estatus</h2>${d.citas_por_estatus.map(x =>
+        `<p><span class="badge">${esc(x.status)}</span> ${x.n}</p>`).join('')}</div>
+    </div>`;
+  },
+  async agenda(c) {
+    const rows = await api('/api/appointments');
+    const patients = await api('/api/patients');
+    const dentists = [...new Set(rows.map(r => r.dentist))];
+    const now = new Date();
+    const inRange = r => {
+      const d = new Date(r.starts_at);
+      if (agendaMode === 'dia') return d.toDateString() === now.toDateString();
+      if (agendaMode === 'semana') return d >= new Date(now.toDateString()) && d < new Date(now.getTime() + 7 * 86400e3);
+      return d.getMonth() === now.getMonth() && d.getFullYear() === now.getFullYear();
+    };
+    const shown = rows.filter(inRange);
+    c.innerHTML = `<h1>Agenda</h1>
+    <p>${['dia','semana','mes'].map(m =>
+      `<button data-mode="${m}" class="${agendaMode === m ? '' : 'ghost'}" style="color:${agendaMode === m ? '#fff' : '#0b3b66'};border-color:#0e9594">${m}</button>`).join(' ')}</p>
+    ${table(['Paciente','Odontólogo','Consultorio','Inicio','Fin','Motivo','Estatus'],
+      shown.map(r => `<tr><td>${esc(r.patient_name)}</td><td>${esc(r.dentist)}</td><td>${esc(r.office)}</td>
+        <td>${dt(r.starts_at)}</td><td>${dt(r.ends_at)}</td><td>${esc(r.reason)}</td>
+        <td><span class="badge">${esc(r.status)}</span></td></tr>`).join('') ||
+        '<tr><td colspan="7">Sin citas en este periodo</td></tr>')}
+    <div class="card" style="margin-top:16px"><h2>Nueva cita (rechaza traslapes)</h2>
+    <form id="appt-form">
+      <label>Paciente<select id="a-patient">${patients.map(p =>
+        `<option value="${p.id}">${esc(p.name)}</option>`).join('')}</select></label>
+      <label>Odontólogo<select id="a-dentist">${dentists.map(d =>
+        `<option>${esc(d)}</option>`).join('')}</select></label>
+      <label>Consultorio<select id="a-office"><option>Consultorio 1</option><option>Consultorio 2</option><option>Consultorio 3</option></select></label>
+      <label>Inicio<input id="a-start" type="datetime-local" required></label>
+      <label>Fin<input id="a-end" type="datetime-local" required></label>
+      <label>Motivo<input id="a-reason"></label>
+      <button>Agendar</button><p id="a-error" class="error" hidden></p>
+    </form></div>`;
+    c.querySelectorAll('[data-mode]').forEach(b =>
+      b.onclick = () => { agendaMode = b.dataset.mode; go('agenda'); });
+    $('#appt-form').onsubmit = async e => {
+      e.preventDefault();
+      try {
+        await api('/api/appointments', { method: 'POST', body: {
+          patient_id: Number($('#a-patient').value), dentist: $('#a-dentist').value,
+          office: $('#a-office').value, starts_at: new Date($('#a-start').value).toISOString(),
+          ends_at: new Date($('#a-end').value).toISOString(), reason: $('#a-reason').value } });
+        go('agenda');
+      } catch (err) { $('#a-error').textContent = err.message; $('#a-error').hidden = false; }
+    };
+  },
+  async pacientes(c) {
+    const rows = await api('/api/patients');
+    c.innerHTML = `<h1>Pacientes (${rows.length})</h1>
+    <input id="q" placeholder="Buscar paciente…">
+    <div id="plist">${patientTable(rows)}</div>
+    <div class="card" style="margin-top:16px"><h2>Registrar paciente</h2>
+    <form id="p-form">
+      <label>Nombre<input id="p-name" required></label>
+      <label>Correo<input id="p-email" type="email"></label>
+      <label>Teléfono<input id="p-phone"></label>
+      <label>Alergias<input id="p-allergies"></label>
+      <button>Registrar</button><p id="p-error" class="error" hidden></p>
+    </form></div>`;
+    const bind = () => c.querySelectorAll('[data-patient]').forEach(b =>
+      b.onclick = () => openPatient(Number(b.dataset.patient)));
+    bind();
+    $('#q').oninput = async e => {
+      $('#plist').innerHTML = patientTable(await api('/api/patients?q=' + encodeURIComponent(e.target.value)));
+      bind();
+    };
+    $('#p-form').onsubmit = async e => {
+      e.preventDefault();
+      try {
+        await api('/api/patients', { method: 'POST', body: {
+          name: $('#p-name').value, email: $('#p-email').value,
+          phone: $('#p-phone').value, allergies: $('#p-allergies').value } });
+        go('pacientes');
+      } catch (err) { $('#p-error').textContent = err.message; $('#p-error').hidden = false; }
+    };
+  },
+  async tratamientos(c) {
+    const rows = await api('/api/treatments');
+    c.innerHTML = `<h1>Tratamientos</h1>${table(['Paciente','Tratamiento','Pieza','Odontólogo','Avance','Estatus'],
+      rows.map(r => `<tr><td>${esc(r.patient_name)}</td><td>${esc(r.name)}</td><td>${esc(r.tooth)}</td>
+        <td>${esc(r.dentist)}</td><td><div class="bar"><i style="width:${r.progress}%"></i></div>${r.progress}%</td>
+        <td><span class="badge">${esc(r.status)}</span></td></tr>`).join(''))}`;
+  },
+  async cirugias(c) {
+    const rows = await api('/api/surgeries');
+    c.innerHTML = `<h1>Cirugías</h1>` + rows.map(s => `
+      <div class="card" style="margin-bottom:14px"><h2>${esc(s.name)}</h2>
+      <p>${esc(s.patient_name)} · ${esc(s.dentist)} · ${dt(s.scheduled_at)} ·
+      <span class="badge">${esc(s.status)}</span></p>
+      ${(s.checklist || []).map((item, i) =>
+        `<label style="display:block"><input type="checkbox" data-surgery="${s.id}" data-i="${i}"
+          ${item.done ? 'checked' : ''} style="width:auto"> ${esc(item.item)}</label>`).join('')}
+      </div>`).join('');
+    c.querySelectorAll('[data-surgery]').forEach(box => box.onchange = async () => {
+      const s = rows.find(x => x.id === Number(box.dataset.surgery));
+      s.checklist[Number(box.dataset.i)].done = box.checked;
+      await api(`/api/surgeries/${s.id}/checklist`, { method: 'PATCH', body: { checklist: s.checklist } });
+    });
+  },
+  async finanzas(c) { c.innerHTML = await budgetsHtml(); bindBudgets(c); },
+  async inventario(c) {
+    const rows = await api('/api/inventory');
+    c.innerHTML = `<h1>Inventario</h1>${table(['Producto','Categoría','Existencia','Mínimo','Estado'],
+      rows.map(r => `<tr><td>${esc(r.name)}</td><td>${esc(r.category)}</td><td>${r.stock}</td><td>${r.min_stock}</td>
+        <td>${r.stock <= r.min_stock ? '<span class="badge warn">Reponer</span>' : '<span class="badge">OK</span>'}</td></tr>`).join(''))}
+    <div class="card" style="margin-top:16px"><h2>Agregar producto</h2><form id="inv-form">
+      <label>Nombre<input id="i-name" required></label>
+      <label>Categoría<input id="i-cat"></label>
+      <label>Existencia<input id="i-stock" type="number" value="0"></label>
+      <label>Mínimo<input id="i-min" type="number" value="0"></label>
+      <button>Agregar</button><p id="i-error" class="error" hidden></p></form></div>`;
+    $('#inv-form').onsubmit = async e => {
+      e.preventDefault();
+      try {
+        await api('/api/inventory', { method: 'POST', body: { name: $('#i-name').value,
+          category: $('#i-cat').value, stock: Number($('#i-stock').value), min_stock: Number($('#i-min').value) } });
+        go('inventario');
+      } catch (err) { $('#i-error').textContent = err.message; $('#i-error').hidden = false; }
+    };
+  },
+  async laboratorios(c) {
+    const rows = await api('/api/lab-orders');
+    c.innerHTML = `<h1>Laboratorios</h1>${table(['Paciente','Laboratorio','Trabajo','Entrega','Estatus'],
+      rows.map(r => `<tr><td>${esc(r.patient_name)}</td><td>${esc(r.lab)}</td><td>${esc(r.work)}</td>
+        <td>${esc(String(r.due_date || '').slice(0, 10))}</td><td><span class="badge">${esc(r.status)}</span></td></tr>`).join(''))}`;
+  },
+  async seguimientos(c) {
+    const rows = await api('/api/followups');
+    c.innerHTML = `<h1>Seguimientos</h1>${table(['Paciente','Seguimiento','Fecha','Estatus'],
+      rows.map(r => `<tr><td>${esc(r.patient_name)}</td><td>${esc(r.title)}</td>
+        <td>${esc(String(r.due_date || '').slice(0, 10))}</td><td><span class="badge">${esc(r.status)}</span></td></tr>`).join(''))}`;
+  },
+  async portal(c) {
+    const d = await api('/api/portal');
+    c.innerHTML = `<h1>Hola, ${esc(d.patient.name)}</h1>
+    <div class="grid2">
+      <div class="card"><h2>Mis citas</h2>${d.appointments.map(a =>
+        `<p>${dt(a.starts_at)} · ${esc(a.dentist)} · <span class="badge">${esc(a.status)}</span></p>`).join('') || '<p>Sin citas</p>'}</div>
+      <div class="card"><h2>Mis tratamientos</h2>${d.treatments.map(t =>
+        `<p>${esc(t.name)} — ${t.progress}%</p><div class="bar"><i style="width:${t.progress}%"></i></div>`).join('') || '<p>Sin tratamientos</p>'}</div>
+    </div>
+    <h2>Mis presupuestos</h2>
+    ${table(['Folio','Concepto','Total','Pagado','Saldo',''],
+      d.budgets.map(b => { const total = Number(b.amount) - Number(b.discount);
+        return `<tr><td>${esc(b.folio)}</td><td>${esc(b.concept)}</td><td>${money(total)}</td>
+        <td>${money(b.paid)}</td><td>${money(total - b.paid)}</td>
+        <td><button data-print="${b.id}">Imprimir</button></td></tr>`; }).join(''))}`;
+    bindPrint(c);
+  },
+  async reportes(c) {
+    c.innerHTML = `<h1>Reportes</h1><p class="muted">Exportación CSV de datos ficticios.</p>
+    ${['pacientes','citas','presupuestos','inventario'].map(k =>
+      `<p><button data-csv="${k}">Descargar ${k}.csv</button></p>`).join('')}`;
+    c.querySelectorAll('[data-csv]').forEach(b => b.onclick = async () => {
+      const r = await fetch(`/api/reports/${b.dataset.csv}.csv`,
+        { headers: { Authorization: 'Bearer ' + session.token } });
+      const blob = await r.blob();
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob); a.download = b.dataset.csv + '.csv'; a.click();
+    });
+  },
+  async config(c) {
+    const s = await api('/api/settings');
+    c.innerHTML = `<h1>Configuración del centro</h1><div class="card"><form id="s-form">
+      <label>Nombre del centro<input id="s-name" value="${esc(s.center_name)}"></label>
+      <label>Dirección<input id="s-address" value="${esc(s.address)}"></label>
+      <label>Teléfono<input id="s-phone" value="${esc(s.phone)}"></label>
+      <label>Correo<input id="s-email" value="${esc(s.email)}"></label>
+      <label>Horarios<input id="s-hours" value="${esc(s.hours)}"></label>
+      <button>Guardar</button><p id="s-msg"></p></form></div>`;
+    $('#s-form').onsubmit = async e => {
+      e.preventDefault();
+      await api('/api/settings', { method: 'PUT', body: {
+        center_name: $('#s-name').value, address: $('#s-address').value,
+        phone: $('#s-phone').value, email: $('#s-email').value, hours: $('#s-hours').value } });
+      $('#s-msg').textContent = 'Guardado.';
+    };
+  },
+  async auditoria(c) {
+    const rows = await api('/api/audit');
+    c.innerHTML = `<h1>Auditoría</h1>${table(['Fecha','Usuario','Acción','Detalle'],
+      rows.map(r => `<tr><td>${dt(r.created_at)}</td><td>${esc(r.email)}</td>
+        <td>${esc(r.action)}</td><td>${esc(r.details)}</td></tr>`).join(''))}`;
+  },
+  async integraciones(c) {
+    c.innerHTML = `<h1>Integraciones futuras</h1>
+    <div class="grid2">${[
+      ['WhatsApp real', 'Recordatorios y confirmaciones con WhatsApp Cloud API. Requiere cuenta y plantillas aprobadas; no se simulan envíos.'],
+      ['DICOM', 'Visor de radiografías DICOM con Cornerstone3D. Hoy solo se registran nombres de archivo.'],
+      ['CFDI', 'Facturación electrónica con un PAC autorizado. No se emiten facturas en esta versión.'],
+      ['Agentes de IA', 'Copiloto clínico y agentes especializados con permisos y supervisión profesional. No diagnostican ni prescriben de forma autónoma.'],
+      ['Odontograma 3D', 'Modelo 3D demostrativo e importación STL/OBJ/GLB en una fase posterior.'],
+    ].map(([t, d]) => `<div class="card"><h2>${t}</h2><p>${d}</p>
+      <span class="badge warn">Integración futura</span></div>`).join('')}</div>`;
+  },
+};
+
+function patientTable(rows) {
+  return table(['Paciente','Correo','Teléfono','Estatus',''],
+    rows.map(p => `<tr><td>${esc(p.name)}</td><td>${esc(p.email)}</td><td>${esc(p.phone)}</td>
+      <td><span class="badge">${esc(p.status)}</span></td>
+      <td><button data-patient="${p.id}">Expediente</button></td></tr>`).join(''));
+}
+
+// ---------- Expediente y odontograma ----------
+const PERMANENT = [18,17,16,15,14,13,12,11,21,22,23,24,25,26,27,28,48,47,46,45,44,43,42,41,31,32,33,34,35,36,37,38];
+const TEMPORARY = [55,54,53,52,51,61,62,63,64,65,85,84,83,82,81,71,72,73,74,75];
+function toothSvg(condition) {
+  const fill = { Caries: '#ef4444', Restauración: '#38bdf8', Ausente: '#cbd5e1', Sano: '#ffffff' }[condition] || '#ffffff';
+  return `<svg viewBox="0 0 40 40" aria-hidden="true">
+    <path d="M8 6 Q20 0 32 6 Q36 16 31 24 L28 38 Q24 38 22 28 Q20 24 18 28 Q16 38 12 38 L9 24 Q4 16 8 6Z"
+      fill="${fill}" stroke="#0b3b66" stroke-width="1.6"/></svg>`;
+}
+async function openPatient(id) {
+  currentPatient = id;
+  const c = $('#content');
+  const d = await api('/api/patients/' + id);
+  const p = d.patient;
+  const latest = {};
+  [...d.findings].reverse().forEach(f => { latest[f.tooth] = f; });
+  const odo = teeth => `<div class="odo">${teeth.map(t =>
+    `<button type="button" class="tooth ${String(t) === selectedTooth ? 'sel' : ''}" data-tooth="${t}">
+       ${toothSvg(latest[t] && latest[t].condition)}${t}</button>`).join('')}</div>`;
+  const history = d.findings.filter(f => f.tooth === selectedTooth);
+  c.innerHTML = `<button id="back">← Pacientes</button>
+  <h1>${esc(p.name)}</h1>
+  <p><span class="badge">${esc(p.status)}</span> ${esc(p.email || '')} · ${esc(p.phone || '')}</p>
+  <div class="grid2">
+    <div class="card"><h2>Historia clínica</h2>
+      <p><strong>Alergias:</strong> ${esc(p.allergies || '—')}</p>
+      <p><strong>Antecedentes:</strong> ${esc(p.conditions || '—')}</p>
+      <p><strong>Medicamentos:</strong> ${esc(p.medications || '—')}</p></div>
+    <div class="card"><h2>Notas firmadas y adendas</h2>
+      ${d.notes.map(n => `<p><strong>${esc(n.title)}</strong> ${n.signed ? '<span class="badge">Firmada</span>' : ''}
+        ${n.addendum_of ? '<span class="badge warn">Adenda</span>' : ''}<br>${esc(n.body)}
+        <br><small>${esc(n.author)} · ${dt(n.created_at)}</small></p>`).join('') || '<p>Sin notas</p>'}
+      <form id="note-form"><label>Título<input id="n-title" required></label>
+      <label>Nota<textarea id="n-body"></textarea></label>
+      <label><input id="n-signed" type="checkbox" style="width:auto"> Firmar nota</label>
+      <button>Agregar nota</button><p id="n-error" class="error" hidden></p></form></div>
+  </div>
+  <div class="card" style="margin-top:16px"><h2>Odontograma FDI — permanentes (32)</h2>${odo(PERMANENT)}
+    <h3>Temporales (20)</h3>${odo(TEMPORARY)}
+    <p class="muted">Leyenda: rojo caries · azul restauración · gris ausente · blanco sano.</p>
+    <h3>Pieza ${esc(selectedTooth)} — historial</h3>
+    ${history.map(f => `<p>${esc(f.condition)} · ${esc(f.surface || '')} · ${esc(f.observation)}
+      <small>${esc(f.author)} · ${dt(f.created_at)}</small></p>`).join('') || '<p>Sin hallazgos en esta pieza</p>'}
+    <form id="finding-form">
+      <label>Superficie<select id="f-surface"><option>Oclusal</option><option>Mesial</option>
+      <option>Distal</option><option>Vestibular</option><option>Lingual</option></select></label>
+      <label>Condición<select id="f-condition"><option>Caries</option><option>Sano</option>
+      <option>Restauración</option><option>Ausente</option></select></label>
+      <label>Observación<input id="f-obs"></label>
+      <button>Registrar en pieza ${esc(selectedTooth)}</button>
+      <p id="f-error" class="error" hidden></p></form></div>
+  <div class="grid2" style="margin-top:16px">
+    <div class="card"><h2>Tratamientos</h2>${d.treatments.map(t =>
+      `<p>${esc(t.name)} · pieza ${esc(t.tooth)} — ${t.progress}%</p>
+       <div class="bar"><i style="width:${t.progress}%"></i></div>`).join('') || '<p>Sin tratamientos</p>'}</div>
+    <div class="card"><h2>Fotos y radiografías</h2>
+      ${d.images.map(i => `<p>${esc(i.kind)} · ${esc(i.filename)} <small>${dt(i.created_at)}</small></p>`).join('') ||
+        '<p>Sin archivos registrados. DICOM: integración futura.</p>'}
+      <form id="img-form"><label>Tipo<select id="img-kind"><option>Foto</option><option>Radiografía</option></select></label>
+      <label>Nombre de archivo<input id="img-name" required placeholder="radiografia-46.jpg"></label>
+      <button>Registrar archivo</button><p id="img-error" class="error" hidden></p></form></div>
+  </div>
+  <h2>Presupuestos del paciente</h2>
+  ${table(['Folio','Concepto','Total','Pagado','Saldo',''],
+    d.budgets.map(b => { const total = Number(b.amount) - Number(b.discount);
+      return `<tr><td>${esc(b.folio)}</td><td>${esc(b.concept)}</td><td>${money(total)}</td>
+      <td>${money(b.paid)}</td><td>${money(total - b.paid)}</td>
+      <td><button data-print="${b.id}">Imprimir</button></td></tr>`; }).join(''))}`;
+  $('#back').onclick = () => go('pacientes');
+  c.querySelectorAll('[data-tooth]').forEach(b =>
+    b.onclick = () => { selectedTooth = b.dataset.tooth; openPatient(id); });
+  const wire = (formId, errId, fn) => {
+    const form = $(formId);
+    if (form) form.onsubmit = async e => {
+      e.preventDefault();
+      try { await fn(); openPatient(id); }
+      catch (err) { $(errId).textContent = err.message; $(errId).hidden = false; }
+    };
+  };
+  wire('#note-form', '#n-error', () => api(`/api/patients/${id}/notes`, { method: 'POST', body: {
+    title: $('#n-title').value, body: $('#n-body').value, signed: $('#n-signed').checked } }));
+  wire('#finding-form', '#f-error', () => api(`/api/patients/${id}/findings`, { method: 'POST', body: {
+    tooth: selectedTooth, surface: $('#f-surface').value,
+    condition: $('#f-condition').value, observation: $('#f-obs').value } }));
+  wire('#img-form', '#img-error', () => api(`/api/patients/${id}/images`, { method: 'POST', body: {
+    kind: $('#img-kind').value, filename: $('#img-name').value } }));
+  bindPrint(c);
+}
+
+// ---------- Presupuestos ----------
+async function budgetsHtml() {
+  const rows = await api('/api/budgets');
+  const patients = await api('/api/patients');
+  return `<h1>Finanzas — presupuestos</h1>
+  ${table(['Folio','Paciente','Concepto','Total','Pagado','Saldo','Estatus','Acciones'],
+    rows.map(b => { const total = Number(b.amount) - Number(b.discount);
+      return `<tr><td>${esc(b.folio)}</td><td>${esc(b.patient_name)}</td><td>${esc(b.concept)}</td>
+      <td>${money(total)}</td><td>${money(b.paid)}</td><td>${money(total - b.paid)}</td>
+      <td><span class="badge">${esc(b.status)}</span></td>
+      <td><button data-print="${b.id}">Imprimir</button>
+      <button data-pay="${b.id}">Registrar pago</button></td></tr>`; }).join(''))}
+  <div class="card" style="margin-top:16px"><h2>Nuevo presupuesto</h2><form id="b-form">
+    <label>Paciente<select id="b-patient">${patients.map(p =>
+      `<option value="${p.id}">${esc(p.name)}</option>`).join('')}</select></label>
+    <label>Concepto<input id="b-concept" required></label>
+    <label>Monto<input id="b-amount" type="number" min="1" step="0.01" required></label>
+    <label>Descuento<input id="b-discount" type="number" min="0" step="0.01" value="0"></label>
+    <button>Crear presupuesto</button><p id="b-error" class="error" hidden></p></form></div>`;
+}
+function bindBudgets(c) {
+  bindPrint(c);
+  c.querySelectorAll('[data-pay]').forEach(b => b.onclick = async () => {
+    const amount = prompt('Monto del pago:');
+    if (!amount) return;
+    try {
+      await api(`/api/budgets/${b.dataset.pay}/payments`,
+        { method: 'POST', body: { amount: Number(amount), method: 'Tarjeta' } });
+      go('finanzas');
+    } catch (e) { alert(e.message); }
+  });
+  const form = $('#b-form');
+  if (form) form.onsubmit = async e => {
+    e.preventDefault();
+    try {
+      await api('/api/budgets', { method: 'POST', body: {
+        patient_id: Number($('#b-patient').value), concept: $('#b-concept').value,
+        amount: Number($('#b-amount').value), discount: Number($('#b-discount').value) } });
+      go('finanzas');
+    } catch (err) { $('#b-error').textContent = err.message; $('#b-error').hidden = false; }
+  };
+}
+function bindPrint(c) {
+  c.querySelectorAll('[data-print]').forEach(b => b.onclick = async () => {
+    const r = await fetch(`/api/budgets/${b.dataset.print}/print`,
+      { headers: { Authorization: 'Bearer ' + session.token } });
+    const html = await r.text();
+    const w = window.open('', '_blank');
+    w.document.write(html); w.document.close();
+  });
+}
+
+loadAccounts();
+if (session) showApp();

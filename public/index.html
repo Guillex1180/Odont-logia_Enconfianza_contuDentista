@@ -1,0 +1,47 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Dental Intelligence 2027 — Centro Odontológico</title>
+<link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+<main id="login-view" class="login-wrap">
+  <section class="login-card">
+    <div class="logo"><span class="logo-mark">🦷</span>
+      <span class="logo-text">Dental Intelligence <b>2027</b></span></div>
+    <h1>Centro Odontológico</h1>
+    <p class="muted">Acceso por rol del centro. Datos ficticios de demostración.</p>
+    <form id="login-form">
+      <label>Correo<input id="email" type="email" required autocomplete="username"></label>
+      <label>Contraseña<input id="password" type="password" required autocomplete="current-password"></label>
+      <button type="submit">Continuar</button>
+      <p id="login-error" class="error" hidden></p>
+    </form>
+    <form id="otp-form" hidden>
+      <div id="otp-test-code" class="otp-test" hidden>
+        Código de pruebas: <strong id="otp-test-value"></strong></div>
+      <label>Código de verificación<input id="otp" inputmode="numeric" maxlength="6" required></label>
+      <button type="submit">Verificar y entrar</button>
+      <p id="otp-error" class="error" hidden></p>
+    </form>
+    <h2>Cuentas de demostración</h2>
+    <p class="muted">Toca una cuenta para llenar el correo. La contraseña es la definida en DEMO_PASSWORD.</p>
+    <div id="accounts" class="accounts"></div>
+  </section>
+</main>
+
+<div id="app" hidden>
+  <aside>
+    <div class="logo"><span class="logo-mark">🦷</span>
+      <span class="logo-text">Dental <b>2027</b></span></div>
+    <p id="who" class="muted light"></p>
+    <nav id="nav"></nav>
+    <button id="logout" class="ghost">Cerrar sesión</button>
+  </aside>
+  <main id="content"></main>
+</div>
+<script src="/app.js"></script>
+</body>
+</html>
