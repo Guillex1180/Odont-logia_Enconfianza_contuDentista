@@ -97,10 +97,15 @@ async function migrate() {
   await pool.query(`
   CREATE TABLE IF NOT EXISTS users (
     id SERIAL PRIMARY KEY, email TEXT UNIQUE NOT NULL, name TEXT NOT NULL,
-    role TEXT NOT NULL, specialty TEXT, patient_id INT,
+    role TEXT NOT NULL, specialty TEXT, license TEXT, patient_id INT,
+    active BOOLEAN NOT NULL DEFAULT TRUE,
     password_hash TEXT NOT NULL, password_salt TEXT NOT NULL,
     failed_attempts INT NOT NULL DEFAULT 0, locked_until TIMESTAMPTZ,
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW());
+  -- Migración segura para bases ya creadas: cédula profesional y estatus
+  -- activo/inactivo del personal (gestión de odontólogos desde la app).
+  ALTER TABLE users ADD COLUMN IF NOT EXISTS license TEXT;
+  ALTER TABLE users ADD COLUMN IF NOT EXISTS active BOOLEAN NOT NULL DEFAULT TRUE;
   CREATE TABLE IF NOT EXISTS otp_challenges (
     id SERIAL PRIMARY KEY, email TEXT NOT NULL, code_hash TEXT NOT NULL,
     expires_at TIMESTAMPTZ NOT NULL, used BOOLEAN NOT NULL DEFAULT FALSE,

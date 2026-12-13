@@ -49,7 +49,7 @@ async function upsertUser([email, name, role, specialty], patientId, password) {
      VALUES ($1,$2,$3,$4,$5,$6,$7)
      ON CONFLICT (email) DO UPDATE SET name=EXCLUDED.name, role=EXCLUDED.role,
        specialty=EXCLUDED.specialty, patient_id=EXCLUDED.patient_id,
-       password_hash=EXCLUDED.password_hash, password_salt=EXCLUDED.password_salt`,
+       password_hash=EXCLUDED.password_hash, password_salt=EXCLUDED.password_salt, active=TRUE`,
     [email, name, role, specialty, patientId, hashPassword(password, salt), salt]);
 }
 
@@ -63,7 +63,15 @@ async function seedClean() {
       'administradora, nadie podrá entrar. Define DEMO_PASSWORD y reinicia.');
     return;
   }
-  await upsertUser(ADMIN_USER, null, password);
+  // Solo crearla si no existe: en modo limpio la administradora ya es una
+  // cuenta real gestionada desde la app (Personal / Odontólogos); reiniciar
+  // NO debe revertir su nombre, rol ni una contraseña restablecida.
+  const [email, name, role, specialty] = ADMIN_USER;
+  const salt = crypto.randomBytes(16).toString('hex');
+  await pool.query(
+    `INSERT INTO users (email, name, role, specialty, patient_id, password_hash, password_salt)
+     VALUES ($1,$2,$3,$4,NULL,$5,$6) ON CONFLICT (email) DO NOTHING`,
+    [email, name, role, specialty, hashPassword(password, salt), salt]);
   console.log(`[SEED] Modo limpio (SEED_DEMO=false): sin datos de demostración; ` +
     `solo la administradora inicial ${ADMIN_USER[0]} (contraseña desde DEMO_PASSWORD).`);
 }

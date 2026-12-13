@@ -23,10 +23,23 @@ if (!process.env.JWT_SECRET) console.warn('[AVISO] JWT_SECRET no definido: se us
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const money = n => '$' + Number(n || 0).toLocaleString('es-MX', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
-function auth(req, res, next) {
+async function auth(req, res, next) {
   const token = (req.headers.authorization || '').replace('Bearer ', '');
-  try { req.user = jwt.verify(token, JWT_SECRET); next(); }
-  catch { res.status(401).json({ error: 'Sesión expirada o inválida' }); }
+  let payload;
+  try { payload = jwt.verify(token, JWT_SECRET); }
+  catch { return res.status(401).json({ error: 'Sesión expirada o inválida' }); }
+  try {
+    // Rol y estatus frescos desde la BD: desactivar o cambiar el rol de una
+    // cuenta surte efecto de inmediato, sin esperar a que venza el token.
+    const r = await pool.query(
+      'SELECT id, email, name, role, specialty, license, patient_id, active FROM users WHERE id=$1',
+      [payload.id]);
+    const user = r.rows[0];
+    if (!user) return res.status(401).json({ error: 'Sesión expirada o inválida' });
+    if (user.active === false) return res.status(403).json({ error: 'Cuenta desactivada. Contacta a la administración del centro.' });
+    req.user = user;
+    next();
+  } catch (e) { next(e); }
 }
 const CLINICAL = ['admin', 'director', 'dentist'];
 const STAFF = ['admin', 'director', 'dentist', 'reception', 'assistant', 'finance', 'inventory'];
@@ -35,6 +48,9 @@ function requireRoles(...roles) {
     ? next() : res.status(403).json({ error: 'Tu rol no tiene permiso para esta acción' });
 }
 const staffOnly = requireRoles(...STAFF);
+// Express 4 no captura errores de handlers async: envolver para que lleguen
+// al middleware de error JSON en vez de dejar la petición colgada.
+const wrap = fn => (req, res, next) => Promise.resolve(fn(req, res, next)).catch(next);
 
 // Agrega `paid` (suma de pagos) a filas de presupuestos.
 async function withPaid(budgetRows) {
@@ -65,6 +81,10 @@ app.post('/api/auth/login', async (req, res) => {
     await audit(user.email, req.ip, 'login_fallido', `intento ${attempts}`);
     return res.status(401).json({ error: 'Correo o contraseña incorrectos' });
   }
+  if (user.active === false) {
+    await audit(user.email, req.ip, 'login_cuenta_desactivada', user.role);
+    return res.status(403).json({ error: 'Cuenta desactivada. Contacta a la administración del centro.' });
+  }
   await pool.query('UPDATE users SET failed_attempts=0, locked_until=NULL WHERE id=$1', [user.id]);
   const code = String(crypto.randomInt(100000, 1000000));
   const codeHash = crypto.createHash('sha256').update(code).digest('hex');
@@ -91,6 +111,9 @@ app.post('/api/auth/verify', async (req, res) => {
   await pool.query('UPDATE otp_challenges SET used=TRUE WHERE id=$1', [challenge.id]);
   const u = await pool.query('SELECT * FROM users WHERE email=$1', [challenge.email]);
   const user = u.rows[0];
+  if (!user || user.active === false) {
+    return res.status(403).json({ error: 'Cuenta desactivada. Contacta a la administración del centro.' });
+  }
   const token = jwt.sign(
     { id: user.id, email: user.email, name: user.name, role: user.role,
       specialty: user.specialty, patient_id: user.patient_id },
@@ -101,9 +124,188 @@ app.post('/api/auth/verify', async (req, res) => {
 
 app.get('/api/auth/accounts', async (req, res) => {
   // Lista pública de cuentas demo para la pantalla de acceso (sin contraseñas).
-  const r = await pool.query('SELECT email, name, role, specialty FROM users ORDER BY id');
+  const r = await pool.query('SELECT email, name, role, specialty FROM users WHERE COALESCE(active, TRUE) = TRUE ORDER BY id');
   res.json(r.rows);
 });
+
+
+// ---------- Personal / Odontólogos (gestión desde la app) ----------
+// Crear/editar/desactivar: admin y director. Restablecer contraseña: solo
+// admin. Un director no puede crear ni modificar cuentas admin (evita
+// escalada de privilegios). Nunca se devuelve hash ni sal de contraseña.
+const ROLES = ['admin', 'director', 'dentist', 'reception', 'assistant', 'finance', 'inventory', 'patient'];
+const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+const STAFF_FIELDS = 'id, email, name, role, specialty, license, patient_id, active, created_at';
+const cleanText = (v, max = 160) => {
+  const t = String(v ?? '').trim();
+  return t ? t.slice(0, max) : null;
+};
+async function activeAdminCount() {
+  const r = await pool.query(
+    "SELECT COUNT(*)::int AS n FROM users WHERE role='admin' AND COALESCE(active, TRUE) = TRUE");
+  return r.rows[0].n;
+}
+// Odontólogos que pueden atender: rol dentist activo y también el director
+// médico activo (puede atender pacientes además de dirigir).
+async function findActiveDentistByName(name) {
+  const r = await pool.query(
+    `SELECT ${STAFF_FIELDS} FROM users
+     WHERE name=$1 AND role IN ('dentist','director') AND COALESCE(active, TRUE) = TRUE
+     ORDER BY id LIMIT 1`, [String(name || '').trim()]);
+  return r.rows[0] || null;
+}
+
+app.get('/api/staff', auth, requireRoles('admin', 'director'), wrap(async (req, res) => {
+  const r = await pool.query(`SELECT ${STAFF_FIELDS} FROM users ORDER BY active DESC, role, name`);
+  res.json(r.rows);
+}));
+app.get('/api/dentists', auth, staffOnly, wrap(async (req, res) => {
+  const r = await pool.query(
+    `SELECT ${STAFF_FIELDS} FROM users
+     WHERE role IN ('dentist','director') AND COALESCE(active, TRUE) = TRUE
+     ORDER BY name`);
+  res.json(r.rows);
+}));
+
+function validateStaffBody(body, { requirePassword = false } = {}) {
+  const name = cleanText(body.name, 120);
+  const role = String(body.role || '').trim();
+  if (!name) return { error: 'El nombre es obligatorio' };
+  if (!ROLES.includes(role)) return { error: 'Rol no válido' };
+  let specialty = cleanText(body.specialty, 120);
+  if (role === 'dentist' && !specialty) specialty = 'Odontología general';
+  if (role !== 'dentist' && role !== 'director') specialty = specialty || null;
+  const license = (role === 'dentist' || role === 'director') ? cleanText(body.license, 40) : null;
+  let patientId = null;
+  if (role === 'patient') {
+    patientId = Number(body.patient_id) || null;
+    if (!patientId) return { error: 'Para una cuenta de paciente elige el paciente vinculado' };
+  }
+  const out = { name, role, specialty, license, patient_id: patientId };
+  if (requirePassword || body.password !== undefined) {
+    const password = String(body.password || '');
+    if (password.length < 8) return { error: 'La contraseña debe tener al menos 8 caracteres' };
+    out.password = password;
+  }
+  return { value: out };
+}
+
+app.post('/api/staff', auth, requireRoles('admin', 'director'), wrap(async (req, res) => {
+  const body = req.body || {};
+  const email = String(body.email || '').toLowerCase().trim();
+  if (!EMAIL_RE.test(email)) return res.status(400).json({ error: 'Correo no válido' });
+  const v = validateStaffBody(body, { requirePassword: true });
+  if (v.error) return res.status(400).json({ error: v.error });
+  if (req.user.role === 'director' && v.value.role === 'admin') {
+    return res.status(403).json({ error: 'Solo una administradora puede crear cuentas de administración' });
+  }
+  if (v.value.patient_id) {
+    const p = await pool.query('SELECT id FROM patients WHERE id=$1', [v.value.patient_id]);
+    if (!p.rows[0]) return res.status(400).json({ error: 'El paciente vinculado no existe' });
+  }
+  const dup = await pool.query('SELECT id FROM users WHERE email=$1', [email]);
+  if (dup.rows[0]) return res.status(409).json({ error: 'Ya existe una cuenta con ese correo' });
+  const salt = crypto.randomBytes(16).toString('hex');
+  try {
+    const r = await pool.query(
+      `INSERT INTO users (email, name, role, specialty, license, patient_id, active, password_hash, password_salt)
+       VALUES ($1,$2,$3,$4,$5,$6,TRUE,$7,$8) RETURNING ${STAFF_FIELDS}`,
+      [email, v.value.name, v.value.role, v.value.specialty, v.value.license,
+       v.value.patient_id, hashPassword(v.value.password, salt), salt]);
+    await audit(req.user.email, req.ip, 'personal_creado', `${email} (${v.value.role})`);
+    res.status(201).json(r.rows[0]);
+  } catch (e) {
+    if (e.code === '23505') return res.status(409).json({ error: 'Ya existe una cuenta con ese correo' });
+    throw e;
+  }
+}));
+
+async function loadStaffTarget(req, res) {
+  const r = await pool.query(`SELECT ${STAFF_FIELDS} FROM users WHERE id=$1`, [Number(req.params.id)]);
+  const target = r.rows[0];
+  if (!target) { res.status(404).json({ error: 'Cuenta no encontrada' }); return null; }
+  if (req.user.role === 'director' && target.role === 'admin') {
+    res.status(403).json({ error: 'Solo una administradora puede modificar cuentas de administración' });
+    return null;
+  }
+  return target;
+}
+// Protege a la última administradora activa y la propia cuenta.
+async function guardAdminRemoval(req, res, target, { newRole, newActive }) {
+  const losesAdmin = target.role === 'admin' && target.active !== false &&
+    ((newRole && newRole !== 'admin') || newActive === false);
+  if (target.id === req.user.id && (newActive === false || (newRole && newRole !== req.user.role))) {
+    res.status(400).json({ error: 'No puedes desactivar ni cambiar el rol de tu propia cuenta' });
+    return false;
+  }
+  if (losesAdmin && (await activeAdminCount()) <= 1) {
+    res.status(400).json({ error: 'No se puede dejar el centro sin administradora activa' });
+    return false;
+  }
+  return true;
+}
+
+app.patch('/api/staff/:id', auth, requireRoles('admin', 'director'), wrap(async (req, res) => {
+  const target = await loadStaffTarget(req, res);
+  if (!target) return;
+  const body = req.body || {};
+  const merged = {
+    name: body.name !== undefined ? body.name : target.name,
+    role: body.role !== undefined ? body.role : target.role,
+    specialty: body.specialty !== undefined ? body.specialty : target.specialty,
+    license: body.license !== undefined ? body.license : target.license,
+    patient_id: body.patient_id !== undefined ? body.patient_id : target.patient_id,
+  };
+  const v = validateStaffBody(merged);
+  if (v.error) return res.status(400).json({ error: v.error });
+  if (req.user.role === 'director' && v.value.role === 'admin') {
+    return res.status(403).json({ error: 'Solo una administradora puede asignar el rol de administración' });
+  }
+  const newActive = body.active === undefined ? target.active !== false : !!body.active;
+  if (!(await guardAdminRemoval(req, res, target, { newRole: v.value.role, newActive }))) return;
+  if (v.value.patient_id) {
+    const p = await pool.query('SELECT id FROM patients WHERE id=$1', [v.value.patient_id]);
+    if (!p.rows[0]) return res.status(400).json({ error: 'El paciente vinculado no existe' });
+  }
+  const r = await pool.query(
+    `UPDATE users SET name=$1, role=$2, specialty=$3, license=$4, patient_id=$5, active=$6
+     WHERE id=$7 RETURNING ${STAFF_FIELDS}`,
+    [v.value.name, v.value.role, v.value.specialty, v.value.license,
+     v.value.patient_id, newActive, target.id]);
+  await audit(req.user.email, req.ip, 'personal_editado',
+    `${target.email} (${target.role}→${v.value.role}, activo=${newActive})`);
+  res.json(r.rows[0]);
+}));
+
+async function setStaffActive(req, res, active) {
+  const target = await loadStaffTarget(req, res);
+  if (!target) return;
+  if (!(await guardAdminRemoval(req, res, target, { newActive: active }))) return;
+  const r = await pool.query(
+    `UPDATE users SET active=$1 WHERE id=$2 RETURNING ${STAFF_FIELDS}`, [active, target.id]);
+  await audit(req.user.email, req.ip,
+    active ? 'personal_reactivado' : 'personal_desactivado', target.email);
+  res.json(r.rows[0]);
+}
+app.post('/api/staff/:id/deactivate', auth, requireRoles('admin', 'director'),
+  wrap((req, res) => setStaffActive(req, res, false)));
+app.post('/api/staff/:id/reactivate', auth, requireRoles('admin', 'director'),
+  wrap((req, res) => setStaffActive(req, res, true)));
+
+app.post('/api/staff/:id/reset-password', auth, requireRoles('admin'), wrap(async (req, res) => {
+  const target = await loadStaffTarget(req, res);
+  if (!target) return;
+  const password = String((req.body || {}).password || '');
+  if (password.length < 8) {
+    return res.status(400).json({ error: 'La contraseña debe tener al menos 8 caracteres' });
+  }
+  const salt = crypto.randomBytes(16).toString('hex');
+  await pool.query(
+    'UPDATE users SET password_hash=$1, password_salt=$2, failed_attempts=0, locked_until=NULL WHERE id=$3',
+    [hashPassword(password, salt), salt, target.id]);
+  await audit(req.user.email, req.ip, 'personal_contrasena_restablecida', target.email);
+  res.json({ ok: true, email: target.email });
+}));
 
 // ---------- Panel ----------
 app.get('/api/dashboard', auth, staffOnly, async (req, res) => {
@@ -213,18 +415,22 @@ app.post('/api/appointments', auth, requireRoles('admin', 'director', 'dentist',
   if (new Date(ends_at) <= new Date(starts_at)) {
     return res.status(400).json({ error: 'La hora de fin debe ser posterior al inicio' });
   }
+  const dentistUser = await findActiveDentistByName(dentist);
+  if (!dentistUser) {
+    return res.status(400).json({ error: 'Selecciona un odontólogo activo del centro (agrégalo en Personal / Odontólogos)' });
+  }
   const clash = await pool.query(
     `SELECT id FROM appointments WHERE status <> 'Cancelada'
        AND (dentist=$1 OR office=$2) AND starts_at < $4 AND ends_at > $3 LIMIT 1`,
-    [dentist, office || 'Consultorio 1', starts_at, ends_at]);
+    [dentistUser.name, office || 'Consultorio 1', starts_at, ends_at]);
   if (clash.rows.length) {
     return res.status(409).json({ error: 'Traslape: el odontólogo o el consultorio ya tienen una cita en ese horario' });
   }
   const r = await pool.query(
     `INSERT INTO appointments (patient_id, dentist, office, starts_at, ends_at, reason)
      VALUES ($1,$2,$3,$4,$5,$6) RETURNING *`,
-    [patient_id, dentist, office || 'Consultorio 1', starts_at, ends_at, reason || '']);
-  await audit(req.user.email, req.ip, 'cita_creada', `${dentist} ${starts_at}`);
+    [patient_id, dentistUser.name, office || 'Consultorio 1', starts_at, ends_at, reason || '']);
+  await audit(req.user.email, req.ip, 'cita_creada', `${dentistUser.name} ${starts_at}`);
   res.status(201).json(r.rows[0]);
 });
 app.patch('/api/appointments/:id', auth, requireRoles('admin', 'director', 'dentist', 'reception'), async (req, res) => {
@@ -308,16 +514,24 @@ app.get('/api/budgets', auth, requireRoles('admin', 'director', 'dentist', 'fina
   res.json(r.rows);
 });
 app.post('/api/budgets', auth, requireRoles('admin', 'director', 'dentist', 'finance'), async (req, res) => {
-  const { patient_id, concept, amount, discount } = req.body || {};
+  const { patient_id, concept, amount, discount, dentist } = req.body || {};
   if (!patient_id || !concept || !(Number(amount) > 0)) {
     return res.status(400).json({ error: 'Paciente, concepto y monto válido obligatorios' });
+  }
+  let dentistName = req.user.name;
+  if (dentist) {
+    const dentistUser = await findActiveDentistByName(dentist);
+    if (!dentistUser) {
+      return res.status(400).json({ error: 'Selecciona un odontólogo activo del centro (agrégalo en Personal / Odontólogos)' });
+    }
+    dentistName = dentistUser.name;
   }
   const count = await pool.query('SELECT COUNT(*)::int AS n FROM budgets');
   const folio = `PRES-${String(count.rows[0].n + 1).padStart(4, '0')}`;
   const r = await pool.query(
     `INSERT INTO budgets (folio, patient_id, dentist, concept, amount, discount)
      VALUES ($1,$2,$3,$4,$5,$6) RETURNING *`,
-    [folio, patient_id, req.user.name, concept, Number(amount), Number(discount) || 0]);
+    [folio, patient_id, dentistName, concept, Number(amount), Number(discount) || 0]);
   await audit(req.user.email, req.ip, 'presupuesto_creado', folio);
   res.status(201).json(r.rows[0]);
 });
@@ -427,6 +641,12 @@ app.get('/api/audit', auth, requireRoles('admin', 'director'), async (req, res) 
   res.json(r.rows);
 });
 
+// Errores async de la API: respuesta JSON en vez de petición colgada.
+app.use('/api', (err, req, res, next) => {
+  console.error('Error API:', err.message);
+  if (res.headersSent) return next(err);
+  res.status(500).json({ error: 'Error interno del servidor' });
+});
 app.get('*', (req, res) => res.sendFile(path.join(__dirname, '..', 'public', 'index.html')));
 
 const PORT = process.env.PORT || 3000;
