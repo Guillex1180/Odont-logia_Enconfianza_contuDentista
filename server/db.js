@@ -1,14 +1,44 @@
 // Conexión PostgreSQL (DATABASE_URL inyectada por Render) + migraciones.
+//
+// DB_SCHEMA (opcional): esquema propio dentro de una base compartida, para
+// poder usar la única base gratuita de Render (la de Almina) sin mezclar
+// tablas. Con DB_SCHEMA=dental, cada conexión del pool arranca con
+// search_path=dental,public (parámetro de arranque `options` de libpq/pg),
+// así TODAS las consultas, migraciones y la siembra —que usan nombres de
+// tabla sin calificar— operan dentro del esquema dental. Sin DB_SCHEMA se
+// usa el esquema por defecto, como antes.
 const { Pool } = require('pg');
+
+// Solo letras, números y guion bajo (sin empezar con número), máx. 63
+// caracteres: el nombre se interpola en SQL, así que se valida de forma
+// estricta y se normaliza a minúsculas (como hace PostgreSQL sin comillas).
+function parseDbSchema(raw) {
+  if (raw === undefined || raw === null || String(raw).trim() === '') return null;
+  const value = String(raw).trim().toLowerCase();
+  if (!/^[a-z_][a-z0-9_]*$/.test(value) || value.length > 63) {
+    throw new Error('DB_SCHEMA inválido: usa solo letras, números y guion bajo, sin empezar con número (ej. dental)');
+  }
+  return value;
+}
+
+const DB_SCHEMA = parseDbSchema(process.env.DB_SCHEMA);
 
 const pool = new Pool({
   connectionString: process.env.DATABASE_URL,
   ssl: process.env.DATABASE_URL && /render\.com/.test(process.env.DATABASE_URL)
     ? { rejectUnauthorized: false } : undefined,
   max: 10,
+  ...(DB_SCHEMA ? { options: `-c search_path=${DB_SCHEMA},public` } : {}),
 });
 
 async function migrate() {
+  if (DB_SCHEMA) {
+    // Crear el esquema antes de cualquier tabla: las conexiones ya traen
+    // search_path=<esquema>,public, y una vez que el esquema existe todas
+    // las tablas nuevas se crean dentro de él, no en public.
+    await pool.query(`CREATE SCHEMA IF NOT EXISTS "${DB_SCHEMA}"`);
+    console.log(`[DB] Esquema propio activo: ${DB_SCHEMA} (base compartida, tablas aisladas)`);
+  }
   await pool.query(`
   CREATE TABLE IF NOT EXISTS users (
     id SERIAL PRIMARY KEY, email TEXT UNIQUE NOT NULL, name TEXT NOT NULL,
@@ -92,4 +122,4 @@ async function audit(email, ip, action, details) {
   } catch (e) { console.error('audit failed', e.message); }
 }
 
-module.exports = { pool, migrate, audit };
+module.exports = { pool, migrate, audit, DB_SCHEMA, parseDbSchema };

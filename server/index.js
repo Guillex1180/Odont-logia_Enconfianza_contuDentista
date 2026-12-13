@@ -1,6 +1,8 @@
 // Dental Intelligence 2027 — Centro Odontológico (un solo centro).
 // Node.js + Express + PostgreSQL. Sin planes comerciales ni SaaS.
 // Secretos solo por variables de entorno: DATABASE_URL, DEMO_PASSWORD, JWT_SECRET.
+// DB_SCHEMA=dental (opcional) aísla las tablas en un esquema propio si la
+// base se comparte con otra app (ej. la base gratuita de Almina en Render).
 const express = require('express');
 const crypto = require('crypto');
 const path = require('path');
