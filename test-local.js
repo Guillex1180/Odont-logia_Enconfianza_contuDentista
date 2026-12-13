@@ -1,0 +1,109 @@
+// Prueba local SIN Postgres real: usa pg-mem (solo dev, no se despliega).
+// Uso: node test-local.js
+const { newDb } = require('pg-mem');
+const db = newDb();
+const pgMem = db.adapters.createPg();
+const Module = require('module');
+const origLoad = Module._load;
+Module._load = function (req, ...args) { if (req === 'pg') return pgMem; return origLoad.call(this, req, ...args); };
+
+const TEST_PASSWORD = 'clave-de-prueba-local';
+process.env.DEMO_PASSWORD = TEST_PASSWORD;
+process.env.JWT_SECRET = 'secreto-de-prueba-local';
+process.env.SHOW_OTP_ON_SCREEN = 'true';
+process.env.PORT = '3107';
+
+require('./server/index.js');
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+
+(async () => {
+  await sleep(1800);
+  const base = 'http://localhost:3107';
+  const j = async (p, o = {}) => {
+    const r = await fetch(base + p, {
+      headers: { 'Content-Type': 'application/json',
+        ...(o.token ? { Authorization: 'Bearer ' + o.token } : {}) },
+      method: o.method || 'GET',
+      body: o.body ? JSON.stringify(o.body) : undefined,
+    });
+    const text = await r.text();
+    let d; try { d = JSON.parse(text); } catch { d = text; }
+    return { status: r.status, d };
+  };
+  const results = [];
+  const check = (name, ok, extra = '') => {
+    results.push(ok); console.log(`${ok ? 'OK  ' : 'FALLO'} ${name} ${extra}`);
+  };
+  async function login(email) {
+    const r = await j('/api/auth/login', { method: 'POST', body: { email, password: TEST_PASSWORD } });
+    if (!r.d.test_code) throw new Error('sin OTP en pantalla para ' + email);
+    const v = await j('/api/auth/verify', { method: 'POST', body: { email, code: r.d.test_code } });
+    return v.d.token;
+  }
+  try {
+    let r = await j('/api/health');
+    check('health', r.status === 200 && r.d.ok);
+    r = await j('/api/auth/login', { method: 'POST', body: { email: 'valeria@centro.example', password: 'mala' } });
+    check('login rechaza contraseña mala', r.status === 401);
+    r = await j('/api/auth/login', { method: 'POST', body: { email: 'valeria@centro.example', password: TEST_PASSWORD } });
+    check('login correcto pide OTP con código en pantalla (modo pruebas)', r.status === 200 && r.d.otp_required && !!r.d.test_code);
+    r = await j('/api/auth/verify', { method: 'POST', body: { email: 'valeria@centro.example', code: '000000' } });
+    check('OTP incorrecto rechazado', r.status === 401);
+    const admin = await login('valeria@centro.example');
+    check('OTP correcto crea sesión JWT (administradora)', !!admin);
+    r = await j('/api/dashboard', { token: admin });
+    check('dashboard con KPIs', r.status === 200 && r.d.pacientes === 50, `pacientes=${r.d.pacientes} citas_hoy=${r.d.citas_hoy}`);
+    r = await j('/api/patients', { token: admin });
+    check('50 pacientes ficticios', r.status === 200 && r.d.length === 50, `n=${r.d.length}`);
+    const patientId = r.d[0].id;
+    r = await j(`/api/patients/${patientId}`, { token: admin });
+    check('expediente con notas, hallazgos y presupuestos',
+      r.status === 200 && Array.isArray(r.d.notes) && Array.isArray(r.d.findings) && Array.isArray(r.d.budgets));
+    // Agenda sin traslape
+    const start = new Date(Date.now() + 10 * 86400e3); start.setHours(10, 0, 0, 0);
+    const end = new Date(start.getTime() + 45 * 60e3);
+    const appt = { patient_id: patientId, dentist: 'Dra. Camila Fuentes', office: 'Consultorio 1',
+      starts_at: start.toISOString(), ends_at: end.toISOString(), reason: 'Prueba' };
+    r = await j('/api/appointments', { token: admin, method: 'POST', body: appt });
+    check('cita creada', r.status === 201);
+    r = await j('/api/appointments', { token: admin, method: 'POST', body: appt });
+    check('agenda rechaza traslape', r.status === 409);
+    // Odontograma
+    r = await j(`/api/patients/${patientId}/findings`, { token: admin, method: 'POST',
+      body: { tooth: '46', surface: 'Oclusal', condition: 'Caries', observation: 'Prueba local' } });
+    check('hallazgo de odontograma registrado', r.status === 201 && r.d.tooth === '46');
+    // Presupuesto imprimible y pago
+    r = await j('/api/budgets', { token: admin, method: 'POST',
+      body: { patient_id: patientId, concept: 'Corona de zirconia', amount: 10000, discount: 1000 } });
+    check('presupuesto creado con folio', r.status === 201 && /^PRES-\d{4}$/.test(r.d.folio), r.d.folio);
+    const budgetId = r.d.id;
+    r = await j(`/api/budgets/${budgetId}/payments`, { token: admin, method: 'POST', body: { amount: 4500, method: 'Tarjeta' } });
+    check('pago registrado', r.status === 201);
+    r = await j(`/api/budgets/${budgetId}/print`, { token: admin });
+    check('presupuesto imprimible con folio, total, pagado, saldo y firmas',
+      r.status === 200 && typeof r.d === 'string' && r.d.includes('PRES-') &&
+      r.d.includes('9,000.00') && r.d.includes('4,500.00') && r.d.includes('Firma del paciente'));
+    // Permisos por rol
+    const reception = await login('recepcion1@centro.example');
+    r = await j(`/api/patients/${patientId}/findings`, { token: reception, method: 'POST',
+      body: { tooth: '11', surface: 'Mesial', condition: 'Caries' } });
+    check('recepción NO puede registrar hallazgos clínicos', r.status === 403);
+    r = await j('/api/dashboard', { token: reception });
+    check('recepción sí ve el panel', r.status === 200);
+    const patient = await login('paciente@centro.example');
+    r = await j('/api/portal', { token: patient });
+    check('portal del paciente solo con su información',
+      r.status === 200 && r.d.patient && r.d.appointments.every(a => a.patient_id === r.d.patient.id));
+    r = await j('/api/patients', { token: patient });
+    check('paciente NO puede ver la lista de pacientes', r.status === 403);
+    r = await j('/api/reports/pacientes.csv', { token: admin });
+    check('reporte CSV', r.status === 200 && typeof r.d === 'string' && r.d.includes('name'));
+    r = await j('/api/audit', { token: admin });
+    check('auditoría registra acciones', r.status === 200 && r.d.length > 0);
+    r = await j('/');
+    check('frontend servido', r.status === 200 && String(r.d).includes('Dental Intelligence'));
+    const fails = results.filter(x => !x).length;
+    console.log(fails === 0 ? '\nTODAS LAS PRUEBAS PASARON' : `\n${fails} PRUEBAS FALLARON`);
+    process.exit(fails === 0 ? 0 : 1);
+  } catch (e) { console.error('Error en pruebas:', e); process.exit(1); }
+})();
