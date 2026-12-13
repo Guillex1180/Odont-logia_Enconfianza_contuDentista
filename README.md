@@ -10,10 +10,30 @@ notas firmadas y adendas, odontograma SVG FDI (32 permanentes + 20 temporales)
 con registro por superficie e historial por pieza, tratamientos, cirugías con
 lista de verificación, presupuestos imprimibles (folio, total, pagado, saldo y
 firmas) y pagos, inventario, laboratorios, seguimientos, portal del paciente,
-reportes CSV, configuración del centro y auditoría.
+reportes CSV, configuración del centro, auditoría y gestión de
+personal/odontólogos desde la app.
 
 WhatsApp real, DICOM, CFDI y agentes de IA quedan marcados como **integración
 futura**: no se simulan servicios externos. Todos los datos son ficticios.
+
+## Personal / Odontólogos
+
+En base limpia (`SEED_DEMO=false`) solo existe la administradora inicial.
+Entra con ella y abre **Personal / Odontólogos** (visible para administradora
+y director médico) para agregar odontólogos y demás personal: nombre, correo,
+rol, especialidad y cédula profesional (odontólogos/director), contraseña
+inicial (mínimo 8 caracteres) y, para cuentas de paciente, el paciente
+vinculado. Desde ahí también se edita nombre/rol/especialidad/cédula/estatus,
+se desactiva o reactiva una cuenta (las desactivadas no pueden iniciar
+sesión ni aparecen en selectores) y, solo como administradora, se restablece
+la contraseña. Un director no puede crear ni modificar cuentas de
+administración, y no se puede dejar el centro sin administradora activa.
+
+Los selectores de odontólogo de Agenda y de presupuestos se llenan con los
+odontólogos activos reales; el director médico también aparece porque puede
+atender. En modo demo las 14 cuentas ficticias se resincronizan al reiniciar;
+en modo limpio la administradora inicial solo se crea si no existe, para no
+revertir cambios ni contraseñas restablecidas desde la app.
 
 ## Despliegue en Render (gratis)
 

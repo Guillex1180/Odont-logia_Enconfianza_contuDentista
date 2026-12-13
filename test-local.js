@@ -40,8 +40,8 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
   const check = (name, ok, extra = '') => {
     results.push(ok); console.log(`${ok ? 'OK  ' : 'FALLO'} ${name} ${extra}`);
   };
-  async function login(email) {
-    const r = await j('/api/auth/login', { method: 'POST', body: { email, password: TEST_PASSWORD } });
+  async function login(email, password = TEST_PASSWORD) {
+    const r = await j('/api/auth/login', { method: 'POST', body: { email, password } });
     if (!r.d.test_code) throw new Error('sin OTP en pantalla para ' + email);
     const v = await j('/api/auth/verify', { method: 'POST', body: { email, code: r.d.test_code } });
     return v.d.token;
@@ -108,6 +108,79 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
     check('auditoría registra acciones', r.status === 200 && r.d.length > 0);
     r = await j('/');
     check('frontend servido', r.status === 200 && String(r.d).includes('Dental Intelligence'));
+
+    // --- Personal / Odontólogos ---
+    r = await j('/api/staff', { token: admin });
+    check('admin lista personal sin hashes',
+      r.status === 200 && r.d.length >= 14 &&
+      r.d.every(u => !('password_hash' in u) && !('password_salt' in u)));
+    r = await j('/api/staff', { token: admin, method: 'POST', body: {
+      name: 'Dra. Prueba Nueva', email: 'nueva@centro.example', role: 'dentist',
+      specialty: 'Odontopediatría', license: '12345678', password: TEST_PASSWORD } });
+    check('admin crea odontóloga con especialidad y cédula',
+      r.status === 201 && r.d.specialty === 'Odontopediatría' &&
+      r.d.license === '12345678' && r.d.active === true && !('password_hash' in r.d));
+    const newDentistId = r.d.id;
+    const newDentist = await login('nueva@centro.example');
+    check('la odontóloga creada puede iniciar sesión', !!newDentist);
+    r = await j('/api/staff', { token: reception, method: 'POST', body: {
+      name: 'X', email: 'x@centro.example', role: 'dentist', password: TEST_PASSWORD } });
+    check('recepción NO puede crear personal', r.status === 403);
+    r = await j('/api/staff', { token: admin, method: 'POST', body: {
+      name: 'Duplicada', email: 'nueva@centro.example', role: 'dentist', password: TEST_PASSWORD } });
+    check('correo duplicado rechazado', r.status === 409);
+    r = await j('/api/staff', { token: admin, method: 'POST', body: {
+      name: 'Malo', email: 'no-es-correo', role: 'dentist', password: TEST_PASSWORD } });
+    check('correo inválido rechazado', r.status === 400);
+    r = await j('/api/staff', { token: admin, method: 'POST', body: {
+      name: 'Corta', email: 'corta@centro.example', role: 'dentist', password: '123' } });
+    check('contraseña corta rechazada', r.status === 400);
+    r = await j('/api/dentists', { token: reception });
+    check('selector: odontólogos activos reales (incluye la creada y al director)',
+      r.status === 200 && r.d.some(d => d.name === 'Dra. Prueba Nueva') &&
+      r.d.some(d => d.role === 'director') && r.d.every(d => d.active !== false));
+    const start2 = new Date(Date.now() + 11 * 86400e3); start2.setHours(10, 0, 0, 0);
+    r = await j('/api/appointments', { token: reception, method: 'POST', body: {
+      patient_id: patientId, dentist: 'Dra. Prueba Nueva', office: 'Consultorio 2',
+      starts_at: start2.toISOString(), ends_at: new Date(start2.getTime() + 45 * 60e3).toISOString(),
+      reason: 'Primera cita' } });
+    check('agenda puede agendar con la odontóloga creada', r.status === 201);
+    r = await j('/api/appointments', { token: reception, method: 'POST', body: {
+      patient_id: patientId, dentist: 'Dr. Inexistente', office: 'Consultorio 3',
+      starts_at: start2.toISOString(), ends_at: new Date(start2.getTime() + 45 * 60e3).toISOString() } });
+    check('agenda rechaza odontólogo que no es personal activo', r.status === 400);
+    r = await j(`/api/staff/${newDentistId}`, { token: admin, method: 'PATCH',
+      body: { specialty: 'Ortodoncia' } });
+    check('editar especialidad de la odontóloga', r.status === 200 && r.d.specialty === 'Ortodoncia');
+    const adminId = (await j('/api/staff', { token: admin })).d
+      .find(u => u.email === 'valeria@centro.example').id;
+    r = await j(`/api/staff/${adminId}/deactivate`, { token: admin, method: 'POST', body: {} });
+    check('no se puede desactivar la propia cuenta administradora', r.status === 400);
+    r = await j(`/api/staff/${newDentistId}/deactivate`, { token: admin, method: 'POST', body: {} });
+    check('desactivar odontóloga', r.status === 200 && r.d.active === false);
+    r = await j('/api/auth/login', { method: 'POST',
+      body: { email: 'nueva@centro.example', password: TEST_PASSWORD } });
+    check('cuenta desactivada NO puede iniciar sesión', r.status === 403);
+    r = await j('/api/dentists', { token: admin });
+    check('desactivada sale del selector de odontólogos',
+      r.status === 200 && !r.d.some(d => d.name === 'Dra. Prueba Nueva'));
+    const director = await login('director@centro.example');
+    r = await j(`/api/staff/${newDentistId}/reset-password`, { token: director, method: 'POST',
+      body: { password: 'otra-clave-123' } });
+    check('director NO puede restablecer contraseñas (solo admin)', r.status === 403);
+    r = await j(`/api/staff/${newDentistId}/reactivate`, { token: admin, method: 'POST', body: {} });
+    check('reactivar odontóloga', r.status === 200 && r.d.active === true);
+    r = await j(`/api/staff/${newDentistId}/reset-password`, { token: admin, method: 'POST',
+      body: { password: 'clave-nueva-456' } });
+    check('admin restablece contraseña', r.status === 200 && r.d.ok);
+    const relogin = await login('nueva@centro.example', 'clave-nueva-456');
+    check('login con la contraseña restablecida', !!relogin);
+    r = await j('/api/audit', { token: admin });
+    check('auditoría de personal sin contraseñas',
+      r.status === 200 && r.d.some(a => a.action === 'personal_creado') &&
+      r.d.some(a => a.action === 'personal_desactivado') &&
+      !JSON.stringify(r.d).includes('clave-nueva-456'));
+
     // Esquema propio (DB_SCHEMA=dental): la app arrancó y respondió con el
     // esquema definido (toda la suite corrió así) y el esquema se creó.
     const dbModule = require('./server/db');
