@@ -18,14 +18,24 @@ futura**: no se simulan servicios externos. Todos los datos son ficticios.
 ## Despliegue en Render (gratis)
 
 1. Sube esta carpeta a un repositorio nuevo de GitHub.
-2. En Render crea primero una base **PostgreSQL** (plan Free) y copia su
+2. Base de datos PostgreSQL en Render. Ojo: el plan gratuito de Render solo
+   permite **una base activa por cuenta**. Si ya tienes una (por ejemplo la
+   de Almina, `almina-db`), no crees otra: reutiliza esa misma base y aísla
+   esta app en su propio esquema con `DB_SCHEMA=dental` (ver paso 4); sus
+   tablas quedan separadas y no se mezclan con las de la otra app. Si no
+   tienes base, crea una **PostgreSQL** (plan Free) y copia su
    *Internal Database URL*.
 3. Crea un **Web Service** desde el repositorio:
    - Runtime: Node · Build Command: `npm install` · Start Command: `npm start`
    - Health Check Path: `/api/health`
    - Si el código vive en una subcarpeta del repo, pon esa carpeta en *Root Directory*.
 4. En *Environment* define las variables:
-   - `DATABASE_URL`: la URL interna de la base PostgreSQL de Render.
+   - `DATABASE_URL`: la URL interna de la base PostgreSQL de Render (si
+     compartes la base de Almina, vincula esa misma base, `almina-db`).
+   - `DB_SCHEMA`: `dental` para compartir una base existente sin mezclar
+     tablas: al arrancar se crea el esquema `dental` si no existe y todas
+     las consultas operan dentro de él (`search_path` por conexión).
+     Déjala sin definir si esta app tiene su propia base.
    - `DEMO_PASSWORD`: contraseña de las cuentas demo (todas comparten la misma;
      sin esta variable no se crean cuentas y el log lo avisa).
    - `JWT_SECRET`: un secreto largo aleatorio (por ejemplo 64 caracteres hex).
@@ -49,7 +59,8 @@ node test-local.js   # pruebas con PostgreSQL en memoria (pg-mem), sin base real
 ```
 
 Para correrlo con una base real: define `DATABASE_URL`, `DEMO_PASSWORD` y
-`JWT_SECRET` y ejecuta `npm start`.
+`JWT_SECRET` y ejecuta `npm start`. Agrega `DB_SCHEMA=dental` si la base se
+comparte con otra app y quieres las tablas de Dental en su propio esquema.
 
 ## Seguridad
 
