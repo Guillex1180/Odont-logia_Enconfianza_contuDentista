@@ -119,6 +119,75 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
     try { dbModule.parseDbSchema('dental; DROP TABLE users'); } catch { invalidRejected = true; }
     check('DB_SCHEMA inválido se rechaza (anti-inyección) y vacío = esquema por defecto',
       invalidRejected && dbModule.parseDbSchema('') === null && dbModule.parseDbSchema(undefined) === null);
+
+    // --- Limpieza única (RESET_DENTAL_DB) y modo vacío (SEED_DEMO=false) ---
+    // Limitación pg-mem: no soporta DROP SCHEMA ni search_path, así que el
+    // borrado físico del esquema no se puede ejecutar aquí; se prueba con un
+    // pool simulado que registra el SQL exacto que se enviaría a PostgreSQL
+    // real, más la decisión de seguridad. La secuencia limpia completa
+    // (tablas vacías + solo administradora) sí se prueba abajo sobre las
+    // tablas reales de pg-mem, vaciándolas a mano como haría el DROP SCHEMA.
+    const seedModule = require('./server/seed');
+    check('SEED_DEMO solo se apaga con "false"',
+      seedModule.seedDemoEnabled(undefined) && seedModule.seedDemoEnabled('true') &&
+      !seedModule.seedDemoEnabled('false') && !seedModule.seedDemoEnabled(' False '));
+    const fakePool = () => { const queries = [];
+      return { queries, query: async sql => { queries.push(sql); return { rows: [] }; } }; };
+    const quiet = { log() {}, warn() {}, error() {} };
+    let fake = fakePool();
+    let decision = await dbModule.resetSchemaIfRequested({
+      db: fake, env: { RESET_DENTAL_DB: 'true', DB_SCHEMA: 'dental' }, logger: quiet });
+    check('RESET_DENTAL_DB=true con DB_SCHEMA=dental elimina y recrea solo ese esquema',
+      decision.action === 'drop' &&
+      fake.queries[0] === 'DROP SCHEMA IF EXISTS "dental" CASCADE' &&
+      fake.queries[1] === 'CREATE SCHEMA IF NOT EXISTS "dental"' &&
+      fake.queries.length === 2);
+    fake = fakePool();
+    decision = await dbModule.resetSchemaIfRequested({
+      db: fake, env: { RESET_DENTAL_DB: 'true' }, logger: quiet });
+    check('RESET_DENTAL_DB=true SIN DB_SCHEMA no borra nada',
+      decision.action === 'refuse' && fake.queries.length === 0);
+    fake = fakePool();
+    decision = await dbModule.resetSchemaIfRequested({
+      db: fake, env: { RESET_DENTAL_DB: 'true', DB_SCHEMA: 'public' }, logger: quiet });
+    check('RESET_DENTAL_DB=true con DB_SCHEMA=public se rechaza (protege Almina)',
+      decision.action === 'refuse' && fake.queries.length === 0);
+    fake = fakePool();
+    decision = await dbModule.resetSchemaIfRequested({
+      db: fake, env: { DB_SCHEMA: 'dental' }, logger: quiet });
+    check('sin RESET_DENTAL_DB no se borra nada al arrancar',
+      decision.action === 'off' && fake.queries.length === 0);
+
+    // Secuencia limpia completa: se vacían las tablas (equivalente local al
+    // DROP SCHEMA + migración, ver limitación pg-mem arriba; no se vuelve a
+    // llamar migrate() porque pg-mem falla al re-ejecutar CREATE TABLE IF
+    // NOT EXISTS sobre tablas existentes, cosa que en PostgreSQL real es
+    // inocua) y se siembra con SEED_DEMO=false.
+    await dbModule.pool.query('DELETE FROM patients'); // cascada: citas, presupuestos, etc.
+    await dbModule.pool.query('DELETE FROM inventory');
+    await dbModule.pool.query('DELETE FROM users');
+    await dbModule.pool.query('DELETE FROM otp_challenges');
+    await dbModule.pool.query('DELETE FROM audit_log');
+    process.env.SEED_DEMO = 'false';
+    await seedModule.seed();
+    const counts = {};
+    for (const t of ['patients', 'appointments', 'budgets', 'inventory', 'users', 'settings']) {
+      counts[t] = (await dbModule.pool.query(`SELECT COUNT(*)::int AS n FROM ${t}`)).rows[0].n;
+    }
+    const adminRow = (await dbModule.pool.query(
+      "SELECT email, role FROM users WHERE email='valeria@centro.example'")).rows[0];
+    check('SEED_DEMO=false: sin pacientes/citas/presupuestos/inventario demo',
+      counts.patients === 0 && counts.appointments === 0 &&
+      counts.budgets === 0 && counts.inventory === 0,
+      JSON.stringify(counts));
+    check('SEED_DEMO=false: solo la administradora inicial y configuración básica',
+      counts.users === 1 && counts.settings === 1 &&
+      adminRow && adminRow.role === 'admin');
+    const cleanAdmin = await login('valeria@centro.example');
+    r = await j('/api/dashboard', { token: cleanAdmin });
+    check('base limpia utilizable: la administradora entra y el panel está en cero',
+      !!cleanAdmin && r.status === 200 && r.d.pacientes === 0 && r.d.citas_hoy === 0);
+    delete process.env.SEED_DEMO;
     const fails = results.filter(x => !x).length;
     console.log(fails === 0 ? '\nTODAS LAS PRUEBAS PASARON' : `\n${fails} PRUEBAS FALLARON`);
     process.exit(fails === 0 ? 0 : 1);

@@ -41,11 +41,38 @@ futura**: no se simulan servicios externos. Todos los datos son ficticios.
    - `JWT_SECRET`: un secreto largo aleatorio (por ejemplo 64 caracteres hex).
    - `SHOW_OTP_ON_SCREEN`: `true` solo para pruebas (muestra el código OTP en
      pantalla); ponlo en `false` para uso real.
+   - `SEED_DEMO`: sin definir o `true` siembra los datos ficticios y las
+     14 cuentas demo. `false` deja la base **limpia y vacía**, sin pacientes
+     ni cuentas demo: solo la administradora inicial
+     (`valeria@centro.example`, contraseña desde `DEMO_PASSWORD`) y la
+     configuración básica del centro, para empezar de cero.
+   - `RESET_DENTAL_DB`: limpieza única, ver abajo. Déjala sin definir o en
+     `false` en operación normal.
    - `NODE_ENV`: `production`
 5. Despliega. Al arrancar se crean las tablas y se siembran los datos ficticios.
    La pantalla de acceso lista las cuentas demo por rol (administradora Valeria
    Montes, director médico, 5 odontólogos, recepción, asistentes, finanzas,
    inventario y paciente).
+
+### Dejar Dental limpio y vacío (sin datos de demostración)
+
+Para formatear solo Dental sin tocar otra app que comparta la base
+(por ejemplo Almina en `public`):
+
+1. Define `DB_SCHEMA=dental`, `SEED_DEMO=false` y `RESET_DENTAL_DB=true`,
+   y redespliega/reinicia una vez. Al arrancar se elimina **solo** el
+   esquema `dental` (`DROP SCHEMA IF EXISTS "dental" CASCADE`), se recrea,
+   se migran las tablas vacías y, por `SEED_DEMO=false`, no se siembra
+   ningún dato demo: queda solo la administradora inicial
+   `valeria@centro.example` (contraseña desde `DEMO_PASSWORD`) y la
+   configuración básica del centro.
+2. **Quita `RESET_DENTAL_DB` (o ponla en `false`) en cuanto termine ese
+   arranque.** Si se queda en `true`, cada reinicio vuelve a borrar el
+   esquema de Dental. Deja `SEED_DEMO=false` para que no vuelva la demo.
+3. Seguridad: sin `DB_SCHEMA` definido, `RESET_DENTAL_DB=true` **no borra
+   nada** (avisa en logs), y tampoco borra esquemas protegidos como
+   `public`. `SEED_DEMO=false` por sí solo no borra datos existentes:
+   solo evita sembrar la demo; el borrado lo hace el reset de un solo uso.
 
 > Límites del plan gratis de Render: el servicio web se duerme tras inactividad
 > y tarda ~1 minuto en despertar; la base PostgreSQL gratuita vence a los 30 días
