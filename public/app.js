@@ -133,7 +133,7 @@ const RENDER = {
     const shown = rows.filter(inRange);
     c.innerHTML = `<h1>Agenda</h1>
     <p>${['dia','semana','mes'].map(m =>
-      `<button data-mode="${m}" class="${agendaMode === m ? '' : 'ghost'}" style="color:${agendaMode === m ? '#fff' : '#0b3b66'};border-color:#0e9594">${m}</button>`).join(' ')}</p>
+      `<button data-mode="${m}" class="seg ${agendaMode === m ? 'active' : ''}">${m}</button>`).join(' ')}</p>
     ${table(['Paciente','Odontólogo','Consultorio','Inicio','Fin','Motivo','Estatus'],
       shown.map(r => `<tr><td>${esc(r.patient_name)}</td><td>${esc(r.dentist)}</td><td>${esc(r.office)}</td>
         <td>${dt(r.starts_at)}</td><td>${dt(r.ends_at)}</td><td>${esc(r.reason)}</td>
@@ -326,10 +326,10 @@ function patientTable(rows) {
 const PERMANENT = [18,17,16,15,14,13,12,11,21,22,23,24,25,26,27,28,48,47,46,45,44,43,42,41,31,32,33,34,35,36,37,38];
 const TEMPORARY = [55,54,53,52,51,61,62,63,64,65,85,84,83,82,81,71,72,73,74,75];
 function toothSvg(condition) {
-  const fill = { Caries: '#ef4444', Restauración: '#38bdf8', Ausente: '#cbd5e1', Sano: '#ffffff' }[condition] || '#ffffff';
+  const fill = { Caries: '#F87171', Restauración: '#38BDF8', Ausente: '#475569', Sano: '#EAFBFF' }[condition] || '#EAFBFF';
   return `<svg viewBox="0 0 40 40" aria-hidden="true">
     <path d="M8 6 Q20 0 32 6 Q36 16 31 24 L28 38 Q24 38 22 28 Q20 24 18 28 Q16 38 12 38 L9 24 Q4 16 8 6Z"
-      fill="${fill}" stroke="#0b3b66" stroke-width="1.6"/></svg>`;
+      fill="${fill}" stroke="#00E5FF" stroke-width="1.4"/></svg>`;
 }
 async function openPatient(id) {
   currentPatient = id;

@@ -3,15 +3,45 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#070B14">
 <title>Dental Intelligence 2027 — Centro Odontológico</title>
 <link rel="stylesheet" href="/styles.css">
 </head>
 <body>
 <main id="login-view" class="login-wrap">
   <section class="login-card">
+    <div class="hero">
+      <div class="hero-grid">
+        <div>
+          <span class="kicker">Odontología digital · 2027</span>
+          <h1>Dental Intelligence 2027</h1>
+          <p>Panel clínico inteligente para tu centro odontológico: agenda, expediente, odontograma FDI y presupuestos en un solo lugar.</p>
+          <div class="hero-chips">
+            <span class="badge">Agenda sin traslapes</span>
+            <span class="badge">Odontograma FDI</span>
+            <span class="badge">Presupuestos imprimibles</span>
+          </div>
+        </div>
+        <div class="hero-preview" aria-hidden="true">
+          <svg viewBox="0 0 200 200" role="img">
+            <defs>
+              <linearGradient id="toothGrad" x1="0" y1="0" x2="1" y2="1">
+                <stop offset="0" stop-color="#EAFBFF"/><stop offset=".55" stop-color="#7DD3FC"/><stop offset="1" stop-color="#10B981"/>
+              </linearGradient>
+            </defs>
+            <circle cx="100" cy="100" r="86" fill="none" stroke="#00E5FF" stroke-opacity=".35" stroke-dasharray="4 7"/>
+            <circle cx="100" cy="100" r="68" fill="rgba(0,229,255,.06)" stroke="#38BDF8" stroke-opacity=".45"/>
+            <path d="M62 58 Q100 38 138 58 Q150 88 138 112 L128 158 Q118 162 111 132 Q100 116 89 132 Q82 162 72 158 L62 112 Q50 88 62 58Z"
+              fill="url(#toothGrad)" stroke="#00E5FF" stroke-width="2"/>
+            <path d="M38 100 H72 L84 78 L98 122 L110 100 H162" fill="none" stroke="#10B981" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+            <circle cx="162" cy="100" r="4" fill="#00E5FF"/>
+          </svg>
+        </div>
+      </div>
+    </div>
     <div class="logo"><span class="logo-mark">🦷</span>
       <span class="logo-text">Dental Intelligence <b>2027</b></span></div>
-    <h1>Centro Odontológico</h1>
+    <h2 style="margin-top:18px;font-size:1.45rem">Centro Odontológico</h2>
     <p class="muted">Acceso por rol del centro. Datos ficticios de demostración.</p>
     <form id="login-form">
       <label>Correo<input id="email" type="email" required autocomplete="username"></label>
