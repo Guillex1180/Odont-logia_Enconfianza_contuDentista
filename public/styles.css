@@ -212,3 +212,17 @@ td button{padding:7px 13px;font-size:.88rem;margin:2px 4px 2px 0}
   th{background:#eee;color:#111} td{color:#111}
   .muted,small{color:#444}
 }
+
+/* Personal / Odontólogos */
+.notice{color:#6EE7B7;background:rgba(16,185,129,.12);border:1px solid rgba(16,185,129,.45);
+  border-radius:12px;padding:10px 12px;font-weight:650}
+.badge.role{color:#AEE9FF;background:rgba(0,229,255,.10);border-color:rgba(0,229,255,.42)}
+.badge.off{color:#FCA5A5;background:rgba(248,113,113,.12);border-color:rgba(248,113,113,.45)}
+.staff-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(320px,100%),1fr));gap:16px}
+.staff-card h2{margin-bottom:.35em}
+.staff-card .badge{margin:0 6px 6px 0}
+.staff-actions{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}
+.staff-actions button{padding:8px 14px;font-size:.9rem}
+.staff-card form{margin-top:14px;border-top:1px solid var(--line);padding-top:14px}
+.form-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(240px,100%),1fr));gap:0 16px}
+button:disabled{opacity:.45;cursor:not-allowed;transform:none;box-shadow:none}
