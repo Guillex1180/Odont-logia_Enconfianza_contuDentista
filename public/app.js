@@ -26,7 +26,7 @@ async function api(path, opts = {}) {
 }
 function logout() {
   session = null; localStorage.removeItem('dental-session');
-  $('#app').hidden = true; $('#login-view').hidden = false;
+  $('#app').hidden = true; $('#landing-view').hidden = false;
   $('#otp-form').hidden = true; $('#login-form').hidden = false;
 }
 $('#logout').onclick = logout;
@@ -86,7 +86,7 @@ const VIEWS = [
   ['integraciones', 'Integraciones futuras', ['admin','director','dentist','reception','assistant','finance','inventory','patient']],
 ];
 function showApp() {
-  $('#login-view').hidden = true; $('#app').hidden = false;
+  $('#landing-view').hidden = true; $('#app').hidden = false;
   $('#who').textContent = `${session.name} · ${session.specialty || session.role}`;
   const views = VIEWS.filter(v => v[2].includes(session.role));
   $('#nav').innerHTML = views.map(v =>
@@ -462,10 +462,10 @@ function patientTable(rows) {
 const PERMANENT = [18,17,16,15,14,13,12,11,21,22,23,24,25,26,27,28,48,47,46,45,44,43,42,41,31,32,33,34,35,36,37,38];
 const TEMPORARY = [55,54,53,52,51,61,62,63,64,65,85,84,83,82,81,71,72,73,74,75];
 function toothSvg(condition) {
-  const fill = { Caries: '#F87171', Restauración: '#38BDF8', Ausente: '#475569', Sano: '#EAFBFF' }[condition] || '#EAFBFF';
+  const fill = { Caries: '#C08552', Restauración: '#929B89', Ausente: '#CFC6B8', Sano: '#FFFFFF' }[condition] || '#FFFFFF';
   return `<svg viewBox="0 0 40 40" aria-hidden="true">
     <path d="M8 6 Q20 0 32 6 Q36 16 31 24 L28 38 Q24 38 22 28 Q20 24 18 28 Q16 38 12 38 L9 24 Q4 16 8 6Z"
-      fill="${fill}" stroke="#00E5FF" stroke-width="1.4"/></svg>`;
+      fill="${fill}" stroke="#B89B72" stroke-width="1.4"/></svg>`;
 }
 async function openPatient(id) {
   currentPatient = id;
@@ -497,7 +497,7 @@ async function openPatient(id) {
   </div>
   <div class="card" style="margin-top:16px"><h2>Odontograma FDI — permanentes (32)</h2>${odo(PERMANENT)}
     <h3>Temporales (20)</h3>${odo(TEMPORARY)}
-    <p class="muted">Leyenda: rojo caries · azul restauración · gris ausente · blanco sano.</p>
+    <p class="muted">Leyenda: terracota caries · oliva restauración · arena ausente · porcelana sano.</p>
     <h3>Pieza ${esc(selectedTooth)} — historial</h3>
     ${history.map(f => `<p>${esc(f.condition)} · ${esc(f.surface || '')} · ${esc(f.observation)}
       <small>${esc(f.author)} · ${dt(f.created_at)}</small></p>`).join('') || '<p>Sin hallazgos en esta pieza</p>'}
@@ -607,3 +607,166 @@ function bindPrint(c) {
 
 loadAccounts();
 if (session) showApp();
+
+// ---------- Landing editorial (solo presentación, sin rutas nuevas) ----------
+(function landing() {
+  const nav = $('#site-nav');
+  if (!nav) return;
+  const onScroll = () => nav.classList.toggle('scrolled', window.scrollY > 24);
+  window.addEventListener('scroll', onScroll, { passive: true }); onScroll();
+
+  const toggle = $('#menu-toggle'), links = $('#menu-links');
+  toggle.onclick = () => {
+    const open = links.classList.toggle('open');
+    toggle.setAttribute('aria-expanded', String(open));
+  };
+  links.querySelectorAll('a').forEach(a => a.onclick = () => {
+    links.classList.remove('open'); toggle.setAttribute('aria-expanded', 'false');
+  });
+
+  if ('IntersectionObserver' in window) {
+    const io = new IntersectionObserver(es => es.forEach(e => {
+      if (e.isIntersecting) { e.target.classList.add('visible'); io.unobserve(e.target); }
+    }), { threshold: 0.12 });
+    document.querySelectorAll('.reveal').forEach(el => io.observe(el));
+  } else {
+    document.querySelectorAll('.reveal').forEach(el => el.classList.add('visible'));
+  }
+
+  const TREATMENTS = [
+    ['Diseño de sonrisa', 'Armonía de forma, proporción y luz, diseñada a tu rostro.', 'Valoración integral y plan por etapas.'],
+    ['Ortodoncia invisible', 'Alineadores discretos para corregir la posición dental.', 'Comodidad, estética y controles digitales.'],
+    ['Implantología', 'Reposición de piezas ausentes con raíces artificiales.', 'Función y estética de aspecto natural.'],
+    ['Carillas dentales', 'Láminas de porcelana que refinan forma y color.', 'Resultado luminoso y conservador.'],
+    ['Blanqueamiento dental', 'Luminosidad cuidada, sin dañar el esmalte.', 'Tono más claro con protocolo profesional.'],
+    ['Odontología general', 'Prevención, diagnóstico y cuidado integral.', 'Revisiones, limpieza y restauraciones.'],
+    ['Endodoncia', 'Tratamiento de conductos para conservar tu pieza.', 'Alivio del dolor con precisión microscópica.'],
+    ['Periodoncia', 'Salud de encías y soporte del diente.', 'Base firme para una sonrisa duradera.'],
+    ['Odontopediatría', 'Atención amable para las sonrisas más jóvenes.', 'Prevención y hábitos desde temprano.'],
+    ['Rehabilitación oral', 'Reconstrucción funcional y estética completa.', 'Plan integral coordinado por especialistas.'],
+  ];
+  $('#treat-grid').innerHTML = TREATMENTS.map(([t, d, b], i) => `
+    <article class="treat-card">
+      <span class="treat-num">${String(i + 1).padStart(2, '0')}</span>
+      <h3>${t}</h3><p>${d}</p><p class="muted">${b}</p>
+      <a class="btn btn-outline btn-small" href="#acceso">Solicitar valoración</a>
+    </article>`).join('');
+
+  const SPECIALISTS = [
+    ['Dra. Camila Fuentes', 'Odontología general'],
+    ['Dr. Diego Herrera', 'Ortodoncia'],
+    ['Dra. Fernanda Ríos', 'Endodoncia'],
+    ['Dr. Jorge Salas', 'Periodoncia'],
+    ['Dra. Mariana Cordero', 'Implantología'],
+  ];
+  $('#spec-grid').innerHTML = SPECIALISTS.map(([name, spec]) => `
+    <article class="spec-card">
+      <div class="spec-avatar" aria-hidden="true">${name.replace(/^(Dra\.|Dr\.)\s*/, '').split(' ').map(w => w[0]).slice(0, 2).join('')}</div>
+      <h3>${name}</h3><p class="muted">${spec}</p>
+      <p class="fineprint">Perfil de demostración · Disponibilidad al agendar</p>
+      <a class="btn btn-outline btn-small" href="#acceso">Reservar cita</a>
+    </article>`).join('');
+
+  // Modelo dental demostrativo (ilustrativo, sin diagnósticos)
+  const ARCH = [16, 15, 14, 13, 12, 11, 21, 22, 23, 24, 25, 26];
+  const NAMES = { 11: 'Incisivo central', 21: 'Incisivo central', 12: 'Incisivo lateral', 22: 'Incisivo lateral',
+    13: 'Canino', 23: 'Canino', 14: 'Primer premolar', 24: 'Primer premolar',
+    15: 'Segundo premolar', 25: 'Segundo premolar', 16: 'Primer molar', 26: 'Primer molar' };
+  const MODES = {
+    natural: ['Aspecto natural', 'Porcelana y luz de estudio, de forma ilustrativa.'],
+    implante: ['Implante (ilustrativo)', 'Así se vería, en esquema, una raíz artificial bajo la corona.'],
+    carilla: ['Carilla (ilustrativa)', 'Lámina estética sobre la cara visible de la pieza.'],
+    alineador: ['Alineador invisible (ilustrativo)', 'Férula transparente que guía la posición dental.'],
+  };
+  let angle = 0, zoom = 1, mode = 'natural', tooth = '11';
+  const stage = $('#model-stage');
+  const paint = () => {
+    stage.innerHTML = `<div class="model-arch" style="transform:rotateY(${angle}deg) scale(${zoom})">` +
+      ARCH.map(t => `<button type="button" class="model-tooth ${String(t) === tooth ? 'sel' : ''}"
+        data-model-tooth="${t}" aria-label="Pieza ${t}, ${NAMES[t]}">
+        ${toothSvg(mode === 'natural' ? 'Sano' : 'Restauración')}${t}</button>`).join('') + '</div>';
+    stage.querySelectorAll('[data-model-tooth]').forEach(b =>
+      b.onclick = () => { tooth = b.dataset.modelTooth; paint(); describe(); });
+  };
+  const describe = () => {
+    $('#model-title').textContent = `Pieza ${tooth} · ${NAMES[tooth]}`;
+    $('#model-desc').textContent = MODES[mode][1] +
+      ' Selecciona un modo para explorar tratamientos que el equipo podría valorar en consulta.';
+    $('#model-list').innerHTML = ['Valoración clínica y estudios', 'Plan de tratamiento personalizado',
+      'Presupuesto claro antes de comenzar'].map(x => `<li>${x}</li>`).join('');
+  };
+  document.querySelectorAll('[data-model]').forEach(b => b.onclick = () => {
+    const a = b.dataset.model;
+    if (a === 'left') angle = Math.max(-42, angle - 14);
+    if (a === 'right') angle = Math.min(42, angle + 14);
+    if (a === 'zoom-in') zoom = Math.min(1.35, +(zoom + 0.12).toFixed(2));
+    if (a === 'zoom-out') zoom = Math.max(0.75, +(zoom - 0.12).toFixed(2));
+    paint();
+  });
+  document.querySelectorAll('[data-mode]').forEach(b => b.onclick = () => {
+    mode = b.dataset.mode;
+    document.querySelectorAll('[data-mode]').forEach(x => x.classList.toggle('active', x === b));
+    paint(); describe();
+  });
+  paint(); describe();
+
+  const compare = $('#compare'), range = $('#compare-range');
+  const setSplit = () => compare.style.setProperty('--split', range.value + '%');
+  range.addEventListener('input', setSplit); setSplit();
+
+  const GOALS = {
+    alineacion: 'Para alinear con discreción, el equipo suele valorar ortodoncia invisible con alineadores y controles digitales.',
+    blancura: 'Para una sonrisa más luminosa, suele valorarse blanqueamiento profesional y, si aplica, carillas de porcelana.',
+    forma: 'Para mejorar forma y proporción, suele valorarse diseño de sonrisa con carillas y planificación estética.',
+    ausencia: 'Para reponer una pieza ausente, suele valorarse implantología con estudio de hueso y corona a medida.',
+    salud: 'Para salud integral, suele valorarse revisión completa, periodoncia y un plan de mantenimiento personalizado.',
+  };
+  $('#smile-form').onsubmit = e => {
+    e.preventDefault();
+    const err = $('#smile-error');
+    if (!$('#smile-consent').checked) {
+      err.textContent = 'Confirma que entiendes que es una orientación ilustrativa.';
+      err.hidden = false; return;
+    }
+    err.hidden = true;
+    $('#smile-result').textContent = GOALS[$('#smile-goal').value] +
+      ` Buscas sentir ${$('#smile-feel').value.toLowerCase()} al sonreír: coméntalo en tu valoración para afinar el plan.`;
+  };
+
+  // DÍANA: respuestas frecuentes locales, sin IA conectada
+  const fab = $('#diana-fab'), panel = $('#diana-panel'), log = $('#diana-log');
+  const say = (who, text) => {
+    const p = document.createElement('p');
+    p.innerHTML = `<strong>${who}:</strong> ${esc(text)}`;
+    log.appendChild(p); log.scrollTop = log.scrollHeight;
+  };
+  const ANSWERS = [
+    [/agend|cita|reserv/i, 'Para agendar, entra en “Agendar cita” con tu cuenta: ahí eliges especialista, fecha y horario sin traslapes. Si aún no tienes cuenta, el equipo te la crea en recepción.'],
+    [/tratamient|carilla|implante|ortodoncia|blanquea/i, 'Ofrecemos diseño de sonrisa, ortodoncia invisible, implantología, carillas, blanqueamiento, endodoncia, periodoncia, odontopediatría y rehabilitación. En la sección Tratamientos puedes solicitar valoración.'],
+    [/especialista|doctor|odontólog/i, 'Somos cinco especialistas: odontología general, ortodoncia, endodoncia, periodoncia e implantología. Sus perfiles están en la sección Especialistas.'],
+    [/portal|presupuesto|saldo|pago/i, 'En tu portal del paciente consultas próxima cita, plan de tratamiento, odontograma, presupuestos, pagos y saldos. Entra desde “Portal del paciente”.'],
+    [/precio|costo|cuánto/i, 'Cada plan se cotiza tras valoración, con presupuesto claro e imprimible antes de comenzar. Agenda tu valoración para una cifra a tu medida.'],
+    [/humano|persona|equipo|whatsapp|teléfono|contacto/i, 'Te derivo con el equipo: usa “Agendar cita” o la sección Contacto. WhatsApp y correo públicos están pendientes de conexión en esta versión.'],
+    [/dolor|urgencia|emergencia/i, 'Si tienes dolor o una urgencia, contacta de inmediato al equipo por los canales de la clínica o acude a urgencias. Yo no puedo diagnosticar.'],
+  ];
+  const answer = q => {
+    const hit = ANSWERS.find(([re]) => re.test(q));
+    say('DÍANA', hit ? hit[1] :
+      'Puedo orientarte sobre tratamientos, especialistas, portal y cómo agendar. Para tu caso personal, el equipo te atiende en valoración.');
+  };
+  fab.onclick = () => {
+    panel.hidden = !panel.hidden;
+    fab.setAttribute('aria-expanded', String(!panel.hidden));
+    if (!panel.hidden) $('#diana-input').focus();
+  };
+  $('#diana-close').onclick = () => { panel.hidden = true; fab.setAttribute('aria-expanded', 'false'); };
+  panel.querySelectorAll('[data-q]').forEach(b => b.onclick = () => {
+    say('Tú', b.textContent); answer(b.textContent);
+  });
+  $('#diana-form').onsubmit = e => {
+    e.preventDefault();
+    const q = $('#diana-input').value.trim();
+    if (!q) return;
+    say('Tú', q); $('#diana-input').value = ''; answer(q);
+  };
+})();

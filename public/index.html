@@ -1,73 +1,287 @@
 <!DOCTYPE html>
-<html lang="es">
+<html lang="es-MX">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="theme-color" content="#070B14">
-<title>Dental Intelligence 2027 — Centro Odontológico</title>
+<meta name="theme-color" content="#FAFAF8">
+<meta name="description" content="Dental Intelligence — Odontología de precisión, tecnología avanzada y experiencias diseñadas exclusivamente para ti.">
+<title>Dental Intelligence — El arte de transformar sonrisas</title>
 <link rel="stylesheet" href="/styles.css">
 </head>
 <body>
-<main id="login-view" class="login-wrap">
-  <section class="login-card">
-    <div class="hero">
-      <div class="hero-grid">
-        <div>
-          <span class="kicker">Odontología digital · 2027</span>
-          <h1>Dental Intelligence 2027</h1>
-          <p>Panel clínico inteligente para tu centro odontológico: agenda, expediente, odontograma FDI y presupuestos en un solo lugar.</p>
-          <div class="hero-chips">
-            <span class="badge">Agenda sin traslapes</span>
-            <span class="badge">Odontograma FDI</span>
-            <span class="badge">Presupuestos imprimibles</span>
-          </div>
+<div id="landing-view">
+  <header id="site-nav" class="site-nav">
+    <a class="brand" href="#inicio" aria-label="Dental Intelligence, inicio">
+      <span class="brand-mark" aria-hidden="true">
+        <svg viewBox="0 0 40 40"><path d="M8 6 Q20 0 32 6 Q36 16 31 24 L28 38 Q24 38 22 28 Q20 24 18 28 Q16 38 12 38 L9 24 Q4 16 8 6Z" fill="none" stroke="currentColor" stroke-width="1.6"/></svg>
+      </span>
+      <span class="brand-text">Dental <em>Intelligence</em></span>
+    </a>
+    <button id="menu-toggle" class="menu-toggle" aria-expanded="false" aria-controls="menu-links">Menú</button>
+    <nav id="menu-links" class="menu-links" aria-label="Navegación principal">
+      <a href="#inicio">Inicio</a>
+      <a href="#clinica">Nuestra clínica</a>
+      <a href="#tratamientos">Tratamientos</a>
+      <a href="#especialistas">Especialistas</a>
+      <a href="#resultados">Resultados</a>
+      <a href="#tecnologia">Tecnología</a>
+      <a href="#contacto">Contacto</a>
+      <a href="#acceso">Portal del paciente</a>
+      <a class="btn btn-gold btn-small" href="#acceso">Agendar cita</a>
+    </nav>
+  </header>
+
+  <main>
+    <!-- Hero 100% viewport -->
+    <section id="inicio" class="hero-lux">
+      <div class="hero-art" aria-hidden="true">
+        <svg viewBox="0 0 900 700" preserveAspectRatio="xMidYMid slice">
+          <defs>
+            <linearGradient id="archGrad" x1="0" y1="0" x2="0" y2="1">
+              <stop offset="0" stop-color="#F5F2ED"/><stop offset="1" stop-color="#E8DFD3"/>
+            </linearGradient>
+            <linearGradient id="toothLux" x1="0" y1="0" x2="1" y2="1">
+              <stop offset="0" stop-color="#FFFFFF"/><stop offset=".6" stop-color="#F5F2ED"/><stop offset="1" stop-color="#E8DFD3"/>
+            </linearGradient>
+          </defs>
+          <rect width="900" height="700" fill="#FAFAF8"/>
+          <path d="M520 700 V300 a190 190 0 0 1 380 0 V700 Z" fill="url(#archGrad)"/>
+          <path d="M570 700 V330 a140 140 0 0 1 280 0 V700 Z" fill="#929B89" opacity=".28"/>
+          <circle cx="710" cy="300" r="118" fill="none" stroke="#B89B72" stroke-width="1.4"/>
+          <circle cx="710" cy="300" r="96" fill="none" stroke="#B89B72" stroke-opacity=".45"/>
+          <path d="M648 238 Q710 208 772 238 Q792 288 772 330 L756 410 Q740 418 728 362 Q710 334 692 362 Q680 418 664 410 L648 330 Q628 288 648 238Z"
+            fill="url(#toothLux)" stroke="#B89B72" stroke-width="1.6"/>
+          <path d="M120 620 Q300 560 470 620" fill="none" stroke="#929B89" stroke-width="1.2" stroke-opacity=".6"/>
+          <circle cx="180" cy="180" r="3" fill="#B89B72"/>
+          <circle cx="240" cy="130" r="2" fill="#929B89"/>
+          <circle cx="830" cy="140" r="2.5" fill="#B89B72"/>
+        </svg>
+      </div>
+      <div class="hero-copy reveal">
+        <span class="kicker">Clínica odontológica premium</span>
+        <h1>El arte de transformar <em>sonrisas</em>.</h1>
+        <p class="hero-sub">Odontología de precisión, tecnología avanzada y experiencias diseñadas exclusivamente para ti.</p>
+        <div class="hero-actions">
+          <a class="btn btn-forest" href="#acceso">Agendar una cita</a>
+          <a class="btn btn-outline" href="#clinica">Descubrir la experiencia</a>
         </div>
-        <div class="hero-preview" aria-hidden="true">
-          <svg viewBox="0 0 200 200" role="img">
-            <defs>
-              <linearGradient id="toothGrad" x1="0" y1="0" x2="1" y2="1">
-                <stop offset="0" stop-color="#EAFBFF"/><stop offset=".55" stop-color="#7DD3FC"/><stop offset="1" stop-color="#10B981"/>
-              </linearGradient>
-            </defs>
-            <circle cx="100" cy="100" r="86" fill="none" stroke="#00E5FF" stroke-opacity=".35" stroke-dasharray="4 7"/>
-            <circle cx="100" cy="100" r="68" fill="rgba(0,229,255,.06)" stroke="#38BDF8" stroke-opacity=".45"/>
-            <path d="M62 58 Q100 38 138 58 Q150 88 138 112 L128 158 Q118 162 111 132 Q100 116 89 132 Q82 162 72 158 L62 112 Q50 88 62 58Z"
-              fill="url(#toothGrad)" stroke="#00E5FF" stroke-width="2"/>
-            <path d="M38 100 H72 L84 78 L98 122 L110 100 H162" fill="none" stroke="#10B981" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
-            <circle cx="162" cy="100" r="4" fill="#00E5FF"/>
-          </svg>
+        <p class="hero-note">Cinco especialistas · Una sola clínica · Atención en español de México</p>
+      </div>
+      <a class="scroll-hint" href="#clinica" aria-label="Desplázate para descubrir la clínica">
+        <span></span>Descubre
+      </a>
+    </section>
+
+    <!-- Nuestra clínica -->
+    <section id="clinica" class="section reveal">
+      <div class="section-head">
+        <span class="kicker">Nuestra clínica</span>
+        <h2>Calma, precisión y <em>detalle</em></h2>
+      </div>
+      <div class="editorial-grid">
+        <p class="lead">Un espacio pensado como una firma de diseño: materiales naturales, luz cálida y tecnología discreta al servicio de tu bienestar. Cada visita se diseña alrededor de ti, sin prisa y sin ruido.</p>
+        <div class="principles">
+          <article><h3>Exclusividad serena</h3><p>Atención personalizada por especialistas, con tiempos amplios y seguimiento cercano.</p></article>
+          <article><h3>Precisión digital</h3><p>Odontograma digital, agenda inteligente y expediente clínico en un solo lugar.</p></article>
+          <article><h3>Confianza total</h3><p>Presupuestos claros e imprimibles, pagos y saldos siempre visibles en tu portal.</p></article>
         </div>
       </div>
+    </section>
+
+    <!-- Tratamientos -->
+    <section id="tratamientos" class="section section-alt reveal">
+      <div class="section-head">
+        <span class="kicker">Tratamientos</span>
+        <h2>Tratamientos de <em>autor</em></h2>
+        <p class="muted">Solicita una valoración y el equipo definirá contigo el plan ideal. Sin diagnósticos automáticos ni garantías: cada sonrisa se estudia en persona.</p>
+      </div>
+      <div class="treat-grid" id="treat-grid"></div>
+    </section>
+
+    <!-- Tecnología / 3D demostrativo -->
+    <section id="tecnologia" class="section reveal">
+      <div class="section-head">
+        <span class="kicker">Tecnología</span>
+        <h2>Explora tu sonrisa en <em>tres dimensiones</em></h2>
+        <p class="muted">Modelo dental interactivo <strong>demostrativo e ilustrativo</strong>: gira la arcada, acerca y selecciona una pieza para conocer tratamientos asociados. No es un estudio clínico ni sustituye la valoración profesional.</p>
+      </div>
+      <div class="tech-grid">
+        <div class="model-card">
+          <div id="model-stage" class="model-stage" aria-label="Modelo dental demostrativo interactivo"></div>
+          <div class="model-controls">
+            <button type="button" class="btn btn-outline btn-small" data-model="left">← Girar</button>
+            <button type="button" class="btn btn-outline btn-small" data-model="right">Girar →</button>
+            <button type="button" class="btn btn-outline btn-small" data-model="zoom-in">Acercar</button>
+            <button type="button" class="btn btn-outline btn-small" data-model="zoom-out">Alejar</button>
+          </div>
+          <div class="model-modes" role="group" aria-label="Modo de visualización demostrativo">
+            <button type="button" class="chip active" data-mode="natural">Natural</button>
+            <button type="button" class="chip" data-mode="implante">Implante</button>
+            <button type="button" class="chip" data-mode="carilla">Carilla</button>
+            <button type="button" class="chip" data-mode="alineador">Alineador invisible</button>
+          </div>
+        </div>
+        <aside class="model-info card-soft">
+          <h3 id="model-title">Pieza 11 · Incisivo central</h3>
+          <p id="model-desc">Selecciona una pieza de la arcada para explorar, de forma ilustrativa, qué tratamientos podrían valorarse en consulta.</p>
+          <ul id="model-list" class="fine-list"></ul>
+          <a class="btn btn-forest btn-small" href="#acceso">Solicitar valoración</a>
+          <p class="fineprint">Visualización demostrativa con fines ilustrativos. La indicación real requiere exploración clínica y estudios.</p>
+        </aside>
+      </div>
+    </section>
+
+    <!-- Antes / después demostrativo -->
+    <section id="resultados" class="section section-alt reveal">
+      <div class="section-head">
+        <span class="kicker">Resultados</span>
+        <h2>Antes y <em>después</em></h2>
+        <p class="muted">Comparador con <strong>imágenes de demostración</strong> claramente identificadas. Desliza el control para descubrir el cambio ilustrativo; los resultados reales varían en cada paciente.</p>
+      </div>
+      <div class="compare" id="compare">
+        <div class="compare-layer compare-before" aria-hidden="true">
+          <span class="compare-tag">Antes · Demostración</span>
+          <svg viewBox="0 0 600 300" preserveAspectRatio="xMidYMid slice"><rect width="600" height="300" fill="#E8DFD3"/><path d="M90 120 Q300 190 510 120 Q500 210 300 235 Q100 210 90 120Z" fill="#D8C9AE"/><path d="M150 150 h60 M240 165 h60 M330 165 h60 M420 150 h50" stroke="#B89B72" stroke-width="8" stroke-linecap="round" opacity=".7"/></svg>
+        </div>
+        <div class="compare-layer compare-after" aria-hidden="true">
+          <span class="compare-tag">Después · Demostración</span>
+          <svg viewBox="0 0 600 300" preserveAspectRatio="xMidYMid slice"><rect width="600" height="300" fill="#243D36"/><path d="M90 120 Q300 190 510 120 Q500 210 300 235 Q100 210 90 120Z" fill="#FFFFFF"/><path d="M150 150 h60 M240 165 h60 M330 165 h60 M420 150 h50" stroke="#E8DFD3" stroke-width="8" stroke-linecap="round"/></svg>
+        </div>
+        <input id="compare-range" type="range" min="0" max="100" value="50" aria-label="Comparar antes y después, imagen de demostración">
+      </div>
+    </section>
+
+    <!-- Descubre tu próxima sonrisa -->
+    <section id="sonrisa" class="section reveal">
+      <div class="section-head">
+        <span class="kicker">Experiencia guiada</span>
+        <h2>Descubre tu próxima <em>sonrisa</em></h2>
+        <p class="muted">Cuéntanos tus objetivos estéticos y te orientamos sobre tratamientos a valorar. Es una guía ilustrativa: no genera diagnósticos automáticos ni garantiza resultados.</p>
+      </div>
+      <div class="smile-grid">
+        <form id="smile-form" class="card-soft">
+          <label>Tu objetivo principal
+            <select id="smile-goal">
+              <option value="alineacion">Alinear mis dientes de forma discreta</option>
+              <option value="blancura">Una sonrisa más luminosa</option>
+              <option value="forma">Mejorar forma y proporción</option>
+              <option value="ausencia">Reponer una pieza ausente</option>
+              <option value="salud">Salud y mantenimiento integral</option>
+            </select></label>
+          <label>¿Qué te gustaría sentir al sonreír?
+            <select id="smile-feel">
+              <option>Naturalidad</option><option>Seguridad</option><option>Juventud</option><option>Armonía</option>
+            </select></label>
+          <label class="check"><input id="smile-consent" type="checkbox"> Acepto que esta orientación es ilustrativa y requiere valoración profesional.</label>
+          <button type="submit" class="btn btn-forest">Ver orientación</button>
+          <p id="smile-error" class="error" hidden></p>
+        </form>
+        <aside class="card-soft" aria-live="polite">
+          <h3>Tu orientación</h3>
+          <p id="smile-result" class="muted">Elige tu objetivo y te mostraremos qué tratamientos suele valorar el equipo en casos similares, siempre sujeto a exploración clínica.</p>
+          <a class="btn btn-outline btn-small" href="#acceso">Agendar valoración</a>
+        </aside>
+      </div>
+    </section>
+
+    <!-- Especialistas -->
+    <section id="especialistas" class="section section-alt reveal">
+      <div class="section-head">
+        <span class="kicker">Especialistas</span>
+        <h2>Cinco miradas, una misma <em>filosofía</em></h2>
+        <p class="muted">Perfiles de demostración del centro; la disponibilidad real se confirma al agendar en el acceso.</p>
+      </div>
+      <div class="spec-grid" id="spec-grid"></div>
+    </section>
+
+    <!-- Acceso / portal / agenda -->
+    <section id="acceso" class="section access-section reveal">
+      <div class="access-grid">
+        <div>
+          <span class="kicker">Portal del paciente · Agendar cita</span>
+          <h2>Tu experiencia continúa <em>aquí</em></h2>
+          <p class="lead">Ingresa con tu cuenta para consultar tu próxima cita, plan de tratamiento, odontograma, presupuestos, pagos y saldos. El equipo del centro accede con su rol para agenda, expediente y gestión clínica.</p>
+          <ul class="fine-list">
+            <li>Agenda de los cinco especialistas sin traslapes.</li>
+            <li>Expediente clínico y odontograma FDI.</li>
+            <li>Presupuestos imprimibles, pagos y seguimiento.</li>
+          </ul>
+        </div>
+        <div id="login-view" class="login-card">
+          <div class="logo"><span class="logo-mark" aria-hidden="true">
+            <svg viewBox="0 0 40 40"><path d="M8 6 Q20 0 32 6 Q36 16 31 24 L28 38 Q24 38 22 28 Q20 24 18 28 Q16 38 12 38 L9 24 Q4 16 8 6Z" fill="none" stroke="currentColor" stroke-width="1.6"/></svg>
+          </span><span class="logo-text">Dental <em>Intelligence</em></span></div>
+          <h3 class="login-title">Acceso al centro</h3>
+          <p class="muted">Acceso por rol del centro. Datos ficticios de demostración.</p>
+          <form id="login-form">
+            <label>Correo<input id="email" type="email" required autocomplete="username"></label>
+            <label>Contraseña<input id="password" type="password" required autocomplete="current-password"></label>
+            <button type="submit" class="btn btn-forest btn-block">Continuar</button>
+            <p id="login-error" class="error" hidden></p>
+          </form>
+          <form id="otp-form" hidden>
+            <div id="otp-test-code" class="otp-test" hidden>
+              Código de pruebas: <strong id="otp-test-value"></strong></div>
+            <label>Código de verificación<input id="otp" inputmode="numeric" maxlength="6" required></label>
+            <button type="submit" class="btn btn-forest btn-block">Verificar y entrar</button>
+            <p id="otp-error" class="error" hidden></p>
+          </form>
+          <h3>Cuentas de demostración</h3>
+          <p class="muted">Toca una cuenta para llenar el correo. La contraseña es la definida en DEMO_PASSWORD.</p>
+          <div id="accounts" class="accounts"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Contacto -->
+    <section id="contacto" class="section reveal">
+      <div class="section-head">
+        <span class="kicker">Contacto</span>
+        <h2>Conversemos sobre tu <em>sonrisa</em></h2>
+      </div>
+      <div class="contact-grid">
+        <article class="card-soft"><h3>Agendar</h3><p>Reserva y gestiona tu cita desde el acceso al centro.</p><a class="btn btn-forest btn-small" href="#acceso">Agendar cita</a></article>
+        <article class="card-soft"><h3>Portal del paciente</h3><p>Consulta citas, tratamientos, presupuestos y saldos con tu cuenta.</p><a class="btn btn-outline btn-small" href="#acceso">Entrar al portal</a></article>
+        <article class="card-soft"><h3>WhatsApp y correo</h3><p>Integración pendiente de conexión: aún no hay número ni correo públicos configurados en esta versión.</p><span class="badge warn">Pendiente de conexión</span></article>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <span class="brand-text">Dental <em>Intelligence</em></span>
+    <p>El arte de transformar sonrisas. Contenido demostrativo; la valoración profesional define cada tratamiento.</p>
+  </footer>
+
+  <!-- Asistente DÍANA (respuestas locales limitadas) -->
+  <button id="diana-fab" class="diana-fab" aria-expanded="false" aria-controls="diana-panel">DÍANA</button>
+  <section id="diana-panel" class="diana-panel" hidden aria-label="Asistente DÍANA">
+    <header><strong>DÍANA</strong><span>Asistente de la clínica</span>
+      <button id="diana-close" class="ghost btn-small" aria-label="Cerrar asistente">Cerrar</button></header>
+    <div id="diana-log" class="diana-log" aria-live="polite">
+      <p><strong>DÍANA:</strong> Hola, soy DÍANA. Puedo orientarte sobre tratamientos, especialistas y cómo agendar. Soy una guía local limitada, no una IA conectada; para agendar o casos personales te derivo con el equipo.</p>
     </div>
-    <div class="logo"><span class="logo-mark">🦷</span>
-      <span class="logo-text">Dental Intelligence <b>2027</b></span></div>
-    <h2 style="margin-top:18px;font-size:1.45rem">Centro Odontológico</h2>
-    <p class="muted">Acceso por rol del centro. Datos ficticios de demostración.</p>
-    <form id="login-form">
-      <label>Correo<input id="email" type="email" required autocomplete="username"></label>
-      <label>Contraseña<input id="password" type="password" required autocomplete="current-password"></label>
-      <button type="submit">Continuar</button>
-      <p id="login-error" class="error" hidden></p>
+    <div class="diana-quick">
+      <button type="button" data-q="tratamientos">Tratamientos</button>
+      <button type="button" data-q="agendar">Agendar cita</button>
+      <button type="button" data-q="especialistas">Especialistas</button>
+      <button type="button" data-q="portal">Portal del paciente</button>
+      <button type="button" data-q="humano">Hablar con el equipo</button>
+    </div>
+    <form id="diana-form">
+      <label class="sr-only" for="diana-input">Escribe tu pregunta</label>
+      <input id="diana-input" placeholder="Escribe tu pregunta…" autocomplete="off">
+      <button type="submit" class="btn btn-forest btn-small">Enviar</button>
     </form>
-    <form id="otp-form" hidden>
-      <div id="otp-test-code" class="otp-test" hidden>
-        Código de pruebas: <strong id="otp-test-value"></strong></div>
-      <label>Código de verificación<input id="otp" inputmode="numeric" maxlength="6" required></label>
-      <button type="submit">Verificar y entrar</button>
-      <p id="otp-error" class="error" hidden></p>
-    </form>
-    <h2>Cuentas de demostración</h2>
-    <p class="muted">Toca una cuenta para llenar el correo. La contraseña es la definida en DEMO_PASSWORD.</p>
-    <div id="accounts" class="accounts"></div>
   </section>
-</main>
+</div>
 
 <div id="app" hidden>
   <aside>
-    <div class="logo"><span class="logo-mark">🦷</span>
-      <span class="logo-text">Dental <b>2027</b></span></div>
-    <p id="who" class="muted light"></p>
-    <nav id="nav"></nav>
+    <div class="logo"><span class="logo-mark" aria-hidden="true">
+      <svg viewBox="0 0 40 40"><path d="M8 6 Q20 0 32 6 Q36 16 31 24 L28 38 Q24 38 22 28 Q20 24 18 28 Q16 38 12 38 L9 24 Q4 16 8 6Z" fill="none" stroke="currentColor" stroke-width="1.6"/></svg>
+    </span><span class="logo-text">Dental <em>Intelligence</em></span></div>
+    <p id="who" class="muted"></p>
+    <nav id="nav" aria-label="Módulos del centro"></nav>
     <button id="logout" class="ghost">Cerrar sesión</button>
   </aside>
   <main id="content"></main>
