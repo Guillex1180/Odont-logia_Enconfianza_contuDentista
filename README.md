@@ -116,3 +116,18 @@ comparte con otra app y quieres las tablas de Dental en su propio esquema.
   (solo se guarda su hash); JWT de 30 minutos; bloqueo de 15 minutos tras
   5 intentos fallidos; permisos por rol validados en el servidor; auditoría de
   accesos y acciones sensibles. El portal del paciente solo ve su información.
+
+## Identidad visual (Luxury Minimalism / Editorial)
+
+Página principal pública con hero de pantalla completa («El arte de
+transformar sonrisas»), navegación transparente que pasa a marfil con
+desenfoque, secciones de clínica, tratamientos, tecnología con modelo
+dental demostrativo ilustrativo, antes/después con imágenes de
+demostración identificadas, experiencia orientativa «Descubre tu próxima
+sonrisa», cinco especialistas, acceso/portal y contacto, más el asistente
+DÍANA con respuestas frecuentes locales (sin IA conectada). La misma
+identidad —blanco porcelana, marfil, beige arena, dorado champaña,
+verde oliva y verde bosque, serif editorial en títulos— se aplica a todos
+los módulos internos. Sin fuentes ni imágenes externas bloqueantes;
+WhatsApp, correo, IA y 3D clínico quedan pendientes de conexión y no se
+simulan como operativos.
