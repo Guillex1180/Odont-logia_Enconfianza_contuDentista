@@ -336,8 +336,16 @@ const RENDER = {
       d.budgets.map(b => { const total = Number(b.amount) - Number(b.discount);
         return `<tr><td>${esc(b.folio)}</td><td>${esc(b.concept)}</td><td>${money(total)}</td>
         <td>${money(b.paid)}</td><td>${money(total - b.paid)}</td>
-        <td><button data-print="${b.id}">Imprimir</button></td></tr>`; }).join(''))}`;
+        <td><button data-print="${b.id}">Imprimir</button></td></tr>`; }).join(''))}
+    <h2>Mis documentos y expediente</h2>
+    <div id="unified-record"><p class="muted">Cargando…</p></div>`;
     bindPrint(c);
+    const recEl = $('#unified-record');
+    if (recEl && window.renderUnifiedRecord) {
+      window.renderUnifiedRecord(recEl, d.patient.id, d.patient).catch(e => {
+        recEl.innerHTML = `<p class="error">${esc(e.message)}</p>`;
+      });
+    }
   },
   async reportes(c) {
     c.innerHTML = `<h1>Reportes</h1><p class="muted">Exportación CSV de datos ficticios.</p>
@@ -587,7 +595,8 @@ async function openPatient(id) {
     d.budgets.map(b => { const total = Number(b.amount) - Number(b.discount);
       return `<tr><td>${esc(b.folio)}</td><td>${esc(b.concept)}</td><td>${money(total)}</td>
       <td>${money(b.paid)}</td><td>${money(total - b.paid)}</td>
-      <td><button data-print="${b.id}">Imprimir</button></td></tr>`; }).join(''))}`;
+      <td><button data-print="${b.id}">Imprimir</button></td></tr>`; }).join(''))}
+  <div id="unified-record"><p class="muted">Cargando expediente unificado…</p></div>`;
   $('#back').onclick = () => go('pacientes');
   c.querySelectorAll('[data-tooth]').forEach(b =>
     b.onclick = () => { selectedTooth = b.dataset.tooth; openPatient(id); });
@@ -607,6 +616,12 @@ async function openPatient(id) {
   wire('#img-form', '#img-error', () => api(`/api/patients/${id}/images`, { method: 'POST', body: {
     kind: $('#img-kind').value, filename: $('#img-name').value } }));
   bindPrint(c);
+  const recEl = $('#unified-record');
+  if (recEl && window.renderUnifiedRecord) {
+    window.renderUnifiedRecord(recEl, id, p).catch(e => {
+      recEl.innerHTML = `<p class="error">${esc(e.message)}</p>`;
+    });
+  }
 }
 
 // ---------- Presupuestos ----------
