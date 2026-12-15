@@ -14,6 +14,7 @@ const { pool, migrate, audit } = require('./db');
 const { seed, hashPassword } = require('./seed');
 const V = require('./validators');
 const WA = require('./whatsapp');
+const { registerRecordRoutes } = require('./record');
 const { securityHeaders, forceHttps, rateLimit, wrapAsyncHandlers } = require('./security');
 
 const app = express();
@@ -22,7 +23,7 @@ app.set('trust proxy', 1); // Render termina TLS en su proxy
 app.disable('x-powered-by');
 app.use(forceHttps());
 app.use(securityHeaders);
-app.use(express.json({ limit: '1mb', verify: (req, res, buf) => {
+app.use(express.json({ limit: '2mb', verify: (req, res, buf) => {
   // Cuerpo crudo solo para verificar la firma del webhook de Meta.
   if (req.originalUrl.startsWith('/api/whatsapp/webhook')) req.rawBody = buf;
 } }));
@@ -627,24 +628,28 @@ app.post('/api/budgets', auth, requireRoles('admin', 'director', 'dentist', 'fin
   res.status(201).json(r.rows[0]);
 });
 app.post('/api/budgets/:id/payments', auth, requireRoles('admin', 'director', 'finance', 'reception'), async (req, res) => {
-  const { amount, method } = req.body || {};
+  const { amount, method, concept, reference, allow_credit } = req.body || {};
   const amt = V.moneyAmount(amount);
   if (amt.error) return res.status(400).json({ error: amt.error });
   const payMethod = method || 'Tarjeta';
-  if (!['Tarjeta', 'Efectivo', 'Transferencia'].includes(payMethod)) {
-    return res.status(400).json({ error: 'Método de pago no válido (Tarjeta, Efectivo o Transferencia)' });
+  if (!['Tarjeta', 'Efectivo', 'Transferencia', 'SPEI'].includes(payMethod)) {
+    return res.status(400).json({ error: 'Método de pago no válido (Tarjeta, Efectivo o Transferencia/SPEI)' });
   }
   const bid = Number(req.params.id);
   const b = await pool.query('SELECT amount, discount FROM budgets WHERE id=$1', [bid]);
   if (!b.rows[0]) return res.status(404).json({ error: 'Presupuesto no encontrado' });
   const paid = await pool.query('SELECT COALESCE(SUM(amount),0)::float AS paid FROM payments WHERE budget_id=$1', [bid]);
   const balance = Number(b.rows[0].amount) - Number(b.rows[0].discount) - Number(paid.rows[0].paid);
-  if (amt.value > balance + 0.005) {
-    return res.status(400).json({ error: `El pago excede el saldo pendiente (${money(balance)})` });
+  // Regla demo del expediente: no pagar de más salvo marcarlo saldo a favor.
+  const isCredit = amt.value > balance + 0.005;
+  if (isCredit && allow_credit !== true) {
+    return res.status(400).json({ error: `El pago excede el saldo pendiente (${money(balance)}). Marca saldo a favor para permitirlo.` });
   }
   const r = await pool.query(
-    'INSERT INTO payments (budget_id, amount, method) VALUES ($1,$2,$3) RETURNING *',
-    [bid, amt.value, payMethod]);
+    `INSERT INTO payments (budget_id, amount, method, concept, reference, received_by, is_credit)
+     VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING *`,
+    [bid, amt.value, payMethod, cleanText(concept, 300), cleanText(reference, 120),
+     req.user.name, isCredit]);
   await audit(req.user.email, req.ip, 'pago_registrado', `presupuesto ${bid} ${amt.value} ${payMethod}`);
   res.status(201).json(r.rows[0]);
 });
@@ -911,6 +916,9 @@ app.post('/api/whatsapp/webhook', async (req, res) => {
   }
   res.sendStatus(200);
 });
+
+// ---------- Expediente clínico unificado (demo, Fase 2) ----------
+registerRecordRoutes(app, { pool, audit, auth, requireRoles, wrap, esc, money, V, cleanText, patientExists });
 
 // Errores async de la API: respuesta JSON en vez de petición colgada.
 app.use('/api', (err, req, res, next) => {
