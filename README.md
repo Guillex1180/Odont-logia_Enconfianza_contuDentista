@@ -153,3 +153,14 @@ Envíos y eventos reales de Meta; no existe modo simulado.
 3. En Meta configura el webhook: `https://<tu-dominio>/api/whatsapp/webhook`, con tu `WHATSAPP_VERIFY_TOKEN`, y suscríbete al campo `messages`.
 4. En **Agenda**: botón "Enviar recordatorio WhatsApp" por cita y "Enviar recordatorios (citas en las próximas 24 h)". Estados: Enviado, Entregado, Leído, Confirmada, Solicitó reagendar o el error exacto de Meta. El disparador de 24 h es manual (no hay programador automático).
 Los datos de la cita (teléfono, fecha, hora, odontólogo) salen de la base de datos; el teléfono del cliente solo se usa si el paciente no tiene uno registrado.
+
+## Expediente clínico unificado (demo, Fase 2)
+
+Expediente por paciente en 6 pasos guardados por separado: privacidad,
+identificación/historia, odontograma Dx/Tx, plan/presupuesto generado desde
+los Tx, consentimiento con firma dibujada y cobros con saldo corrido, más
+consultas por visita, catálogo demo de tratamientos con precios editables,
+recibo por abono y documento unificado imprimible/PDF. Permisos por rol:
+recepción no ve historia clínica, finanzas no ve notas clínicas y el paciente
+solo ve lo suyo. Textos y precios de demostración: revisar con la clínica
+antes de uso real.

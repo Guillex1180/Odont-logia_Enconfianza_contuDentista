@@ -354,6 +354,103 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
       r.d.some(a => a.action === 'personal_desactivado') &&
       !JSON.stringify(r.d).includes('clave-nueva-456'));
 
+
+    // --- Expediente clínico unificado (demo, Fase 2) ---
+    const SIG = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8Xw8AAwMCAO+ip1sAAAAASUVORK5CYII=';
+    const recId = newPatientId;
+    r = await j(`/api/patients/${recId}/record`, { token: admin });
+    check('expediente unificado: 6 pasos, catálogo demo y textos demo',
+      r.status === 200 && r.d.demo === true && r.d.catalog.length === 10 &&
+      /demostración|CONFIANZA/.test(r.d.privacy_text) && r.d.completion.privacidad === false);
+    r = await j(`/api/patients/${recId}/record/privacidad`, { token: reception, method: 'PUT',
+      body: { accepted: true, signer: 'Paciente Ficticio Uno', signature: SIG } });
+    check('paso 1 privacidad con firma dibujada y versión guardada',
+      r.status === 200 && r.d.data.version === 'demo-2026-12' && !!r.d.data.signed_at);
+    r = await j(`/api/patients/${recId}/record/privacidad`, { token: admin, method: 'PUT',
+      body: { accepted: false, signer: 'X', signature: SIG } });
+    check('privacidad sin aceptación rechazada', r.status === 400);
+    r = await j(`/api/patients/${recId}/record/historia`, { token: admin, method: 'PUT', body: {
+      identification: { name: 'Paciente Ficticio Uno', birth_date: '1990-05-17', sex: 'F',
+        phone: '55 1234 5678', email: 'ficticio1@example.com',
+        emergency: { name: 'Contacto', relation: 'Hermana', phone: '55 0000 0000' } },
+      reason: 'Dolor en molar',
+      medical: { alergias: { yes: true, detail: 'Penicilina' }, embarazo: { yes: false } },
+      dental_history: { dolor_actual: { yes: true, detail: 'Pieza 46' } } } });
+    check('paso 2 historia con alertas de alergia',
+      r.status === 200 && r.d.data.alerts.some(a => /Penicilina/.test(a)));
+    r = await j(`/api/patients/${recId}/record`, { token: reception });
+    check('recepción ve identificación pero NO historia clínica',
+      r.status === 200 && r.d.sections.historia.restricted === true &&
+      !r.d.sections.historia.data.medical && r.d.alerts.length === 0);
+    r = await j(`/api/patients/${recId}/record/historia`, { token: reception, method: 'PUT', body: {
+      identification: { name: 'Paciente Ficticio Uno', birth_date: '1990-05-17', phone: '55 9999 9999' },
+      reason: 'Control' } });
+    const recAfterReception = await j(`/api/patients/${recId}/record`, { token: admin });
+    check('recepción actualiza identificación sin borrar historia clínica',
+      r.status === 200 && !!recAfterReception.d.sections.historia.data.medical);
+    r = await j(`/api/patients/${recId}/record/historia`, { token: admin, method: 'PUT', body: {
+      identification: { name: 'Menor Ficticio', birth_date: '2018-01-01' } } });
+    check('menor sin responsable legal rechazado', r.status === 400 && /responsable/.test(r.d.error));
+    r = await j(`/api/patients/${recId}/record/dxtx`, { token: admin, method: 'PUT', body: { rows: [
+      { tooth: '46', dx: 'Caries', tx: ['Endodoncia', 'Corona', null] },
+      { tooth: '11', dx: 'Sano', tx: ['Limpieza dental', null, null] } ] } });
+    check('paso 3 odontograma Dx/Tx guardado', r.status === 200 && r.d.data.rows.length === 2);
+    r = await j(`/api/patients/${recId}/record/dxtx`, { token: reception, method: 'PUT',
+      body: { rows: [{ tooth: '46', dx: 'Caries', tx: [] }] } });
+    check('recepción NO puede guardar Dx/Tx', r.status === 403);
+    r = await j(`/api/patients/${recId}/record/plan`, { token: admin, method: 'POST',
+      body: { discount: 500, advance: 2000 } });
+    check('paso 4 plan generado desde Tx con precios del catálogo demo',
+      r.status === 201 && r.d.items.length === 2 && r.d.total === 4500 + 800 - 500 &&
+      r.d.plan_status === 'propuesto', JSON.stringify(r.d.total));
+    const planId = r.d.id;
+    r = await j(`/api/budgets/${planId}/plan-status`, { token: admin, method: 'PATCH',
+      body: { plan_status: 'aceptado' } });
+    check('estatus del plan: propuesto → aceptado', r.status === 200 && r.d.plan_status === 'aceptado');
+    r = await j(`/api/patients/${recId}/record/consentimiento`, { token: admin, method: 'PUT', body: {
+      accepted: true, signer: 'Paciente Ficticio Uno', signature: SIG,
+      dentist: 'Dra. Camila Fuentes', dentist_signature: SIG, budget_id: planId } });
+    check('paso 5 consentimiento con doble firma ligado al plan',
+      r.status === 200 && r.d.data.budget_id === planId && !!r.d.data.dentist_signature);
+    r = await j(`/api/budgets/${planId}/payments`, { token: reception, method: 'POST',
+      body: { amount: 2000, concept: 'Anticipo', method: 'SPEI', reference: 'REF-1' } });
+    check('paso 6 abono con concepto, SPEI y referencia', r.status === 201 && r.d.reference === 'REF-1');
+    const paymentId = r.d.id;
+    r = await j(`/api/budgets/${planId}/payments`, { token: reception, method: 'POST',
+      body: { amount: 99999, method: 'Efectivo' } });
+    check('pagar de más sin saldo a favor rechazado', r.status === 400 && /saldo a favor/.test(r.d.error));
+    r = await j(`/api/budgets/${planId}/payments`, { token: reception, method: 'POST',
+      body: { amount: 3000, concept: 'Liquidación y saldo a favor', method: 'Tarjeta', allow_credit: true } });
+    check('saldo a favor permitido solo marcado explícitamente', r.status === 201 && r.d.is_credit === true);
+    r = await j(`/api/patients/${recId}/record`, { token: admin });
+    const planRow = r.d.budgets.find(b => b.id === planId);
+    check('saldo corrido y avance de los 6 pasos',
+      planRow.balance === 4800 - 2000 - 3000 && planRow.payments[0].balance_after === 2800 &&
+      Object.values(r.d.completion).every(Boolean), JSON.stringify(r.d.completion));
+    r = await j(`/api/payments/${paymentId}/receipt`, { token: admin });
+    check('recibo imprimible por abono', r.status === 200 && String(r.d).includes('Recibo de abono') &&
+      String(r.d).includes('REF-1'));
+    r = await j(`/api/patients/${recId}/record/print`, { token: admin });
+    check('documento unificado imprimible con los 6 pasos y marca demo',
+      r.status === 200 && String(r.d).includes('DEMOSTRACIÓN') &&
+      String(r.d).includes('1. Privacidad') && String(r.d).includes('6. Cobros'));
+    const finance = await login('finanzas@centro.example').catch(() => null);
+    if (finance) {
+      r = await j(`/api/patients/${recId}/record`, { token: finance });
+      check('finanzas ve plan/cobros pero no historia ni Dx/Tx',
+        r.status === 200 && r.d.budgets.length > 0 &&
+        r.d.sections.historia === null && r.d.sections.dxtx === null);
+    }
+    r = await j(`/api/patients/${recId}/consultations`, { token: admin, method: 'POST',
+      body: { reason: 'Valoración', notes: 'Consulta demo' } });
+    check('consulta por visita registrada', r.status === 201 && !!r.d.id);
+    r = await j('/api/treatment-catalog', { token: admin });
+    const limpieza = r.d.find(c => c.name === 'Limpieza dental');
+    r = await j(`/api/treatment-catalog/${limpieza.id}`, { token: admin, method: 'PUT', body: { price: 850 } });
+    check('precio del catálogo demo editable', r.status === 200 && Number(r.d.price) === 850);
+    r = await j(`/api/patients/${patientId}/record`, { token: patient });
+    check('paciente NO puede ver expediente ajeno', r.status === 403);
+
     // Esquema propio (DB_SCHEMA=dental): la app arrancó y respondió con el
     // esquema definido (toda la suite corrió así) y el esquema se creó.
     const dbModule = require('./server/db');
