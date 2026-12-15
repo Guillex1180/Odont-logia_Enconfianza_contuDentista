@@ -11,6 +11,7 @@ const TEST_PASSWORD = 'clave-de-prueba-local';
 process.env.DEMO_PASSWORD = TEST_PASSWORD;
 process.env.JWT_SECRET = 'secreto-de-prueba-local';
 process.env.SHOW_OTP_ON_SCREEN = 'true';
+process.env.RATE_LIMIT_AUTH_MAX = '10000'; // el limitador se prueba aparte (test-unit.js)
 // Esquema propio, como al compartir la base gratuita de Almina en Render.
 // Nota: pg-mem acepta CREATE SCHEMA pero ignora search_path (las tablas
 // caen en public solo dentro de esta prueba); en PostgreSQL real el
@@ -106,6 +107,73 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
     check('reporte CSV', r.status === 200 && typeof r.d === 'string' && r.d.includes('name'));
     r = await j('/api/audit', { token: admin });
     check('auditoría registra acciones', r.status === 200 && r.d.length > 0);
+    // ---- Validaciones y seguridad (fase 2 y 3) ----
+    r = await j('/api/health');
+    check('cabeceras de seguridad y sin x-powered-by', await (async () => {
+      const h = (await fetch(base + '/api/health')).headers;
+      return h.get('x-content-type-options') === 'nosniff' && h.get('x-frame-options') === 'DENY' &&
+        h.get('cache-control') === 'no-store' && !h.get('x-powered-by');
+    })());
+    const pBody = { name: 'Paciente Ficticio Uno', email: 'ficticio1@example.com', phone: '55 1234 5678', birth_date: '1990-05-17' };
+    r = await j('/api/patients', { token: admin, method: 'POST', body: pBody });
+    check('paciente válido creado', r.status === 201 && r.d.birth_date !== undefined);
+    const newPatientId = r.d.id;
+    r = await j('/api/patients', { token: admin, method: 'POST', body: pBody });
+    check('paciente duplicado rechazado (409)', r.status === 409 && r.d.duplicate_of === newPatientId);
+    r = await j('/api/patients', { token: admin, method: 'POST', body: { ...pBody, confirm_duplicate: true } });
+    check('duplicado confirmado explícitamente se permite', r.status === 201);
+    r = await j('/api/patients', { token: admin, method: 'POST', body: { name: 'Otro', email: 'malo' } });
+    check('correo inválido rechazado', r.status === 400 && /Correo/.test(r.d.error));
+    r = await j('/api/patients', { token: admin, method: 'POST', body: { name: 'Otro', phone: 'abc' } });
+    check('teléfono inválido rechazado', r.status === 400 && /Teléfono/.test(r.d.error));
+    r = await j('/api/patients', { token: admin, method: 'POST', body: { name: 'Otro', birth_date: '2999-01-01' } });
+    check('fecha de nacimiento futura rechazada', r.status === 400);
+    r = await j('/api/patients', { token: admin, method: 'POST', body: { name: '  ' } });
+    check('nombre obligatorio', r.status === 400);
+    r = await j('/api/patients?limit=5&offset=0', { token: admin });
+    check('paginación de pacientes', r.status === 200 && r.d.length === 5);
+    r = await j(`/api/patients/${patientId}/images`, { token: admin, method: 'POST', body: { kind: 'Foto', filename: 'virus.exe' } });
+    check('archivo con extensión no permitida rechazado', r.status === 400);
+    r = await j(`/api/patients/${patientId}/images`, { token: admin, method: 'POST', body: { kind: 'Foto', filename: '../../etc/passwd.jpg' } });
+    check('nombre de archivo con ruta rechazado', r.status === 400);
+    r = await j(`/api/patients/${patientId}/images`, { token: admin, method: 'POST', body: { kind: 'Radiografía', filename: 'rx-46.png' } });
+    check('imagen válida registrada', r.status === 201);
+    r = await j(`/api/patients/999999/notes`, { token: admin, method: 'POST', body: { title: 'x' } });
+    check('nota en paciente inexistente → 404 (no 500)', r.status === 404);
+    r = await j(`/api/patients/${patientId}/findings`, { token: admin, method: 'POST', body: { tooth: '99', condition: 'Caries' } });
+    check('pieza dental fuera de notación FDI rechazada', r.status === 400);
+    r = await j('/api/appointments', { token: admin, method: 'POST', body: { ...appt, starts_at: 'no-fecha', ends_at: 'x' } });
+    check('fecha de cita inválida rechazada', r.status === 400);
+    r = await j('/api/appointments', { token: admin, method: 'POST', body: { ...appt, patient_id: 999999,
+      starts_at: new Date(start.getTime() + 86400e3).toISOString(), ends_at: new Date(end.getTime() + 86400e3).toISOString() } });
+    check('cita con paciente inexistente rechazada', r.status === 404);
+    const apptList = await j('/api/appointments', { token: admin });
+    r = await j(`/api/appointments/${apptList.d[0].id}`, { token: admin, method: 'PATCH', body: { status: 'Inventado' } });
+    check('estatus de cita inválido rechazado', r.status === 400);
+    r = await j(`/api/appointments/${apptList.d[0].id}`, { token: admin, method: 'PATCH', body: { status: 'Atendida' } });
+    check('estatus de cita válido actualizado', r.status === 200 && r.d.status === 'Atendida');
+    r = await j('/api/budgets', { token: admin, method: 'POST', body: { patient_id: patientId, concept: 'X', amount: 100, discount: 500 } });
+    check('descuento mayor al importe rechazado', r.status === 400);
+    r = await j('/api/budgets', { token: admin, method: 'POST', body: { patient_id: patientId, concept: 'X', amount: 10.555 } });
+    check('importe con más de 2 decimales rechazado', r.status === 400);
+    r = await j(`/api/budgets/${budgetId}/payments`, { token: admin, method: 'POST', body: { amount: 999999 } });
+    check('pago mayor al saldo rechazado', r.status === 400 && /saldo/.test(r.d.error));
+    r = await j(`/api/budgets/${budgetId}/payments`, { token: admin, method: 'POST', body: { amount: -5 } });
+    check('pago negativo rechazado', r.status === 400);
+    r = await j(`/api/budgets/${budgetId}/payments`, { token: admin, method: 'POST', body: { amount: 10, method: 'Bitcoin' } });
+    check('método de pago inválido rechazado', r.status === 400);
+    r = await j('/api/budgets/999999/payments', { token: admin, method: 'POST', body: { amount: 10 } });
+    check('pago a presupuesto inexistente → 404', r.status === 404);
+    r = await j('/api/inventory', { token: admin, method: 'POST', body: { name: 'Guantes', stock: -3 } });
+    check('inventario con existencia negativa rechazado', r.status === 400);
+    r = await j('/api/staff', { token: admin, method: 'POST', body: { name: 'Débil', email: 'debil@centro.example', role: 'dentist', password: 'abcdefghij' } });
+    check('contraseña sin número ni símbolo rechazada', r.status === 400);
+    r = await j('/api/audit', { token: admin });
+    check('auditoría registra consulta de expediente sin nombres de pacientes',
+      r.d.some(a => a.action === 'expediente_consultado') &&
+      !r.d.some(a => a.action === 'paciente_creado' && /Ficticio/.test(a.details || '')));
+    r = await j('/api/reports/pacientes.csv', { token: admin });
+    check('CSV sin respuestas de error', r.status === 200);
     r = await j('/');
     check('frontend servido', r.status === 200 && String(r.d).includes('Dental Intelligence'));
 

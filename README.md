@@ -22,7 +22,7 @@ En base limpia (`SEED_DEMO=false`) solo existe la administradora inicial.
 Entra con ella y abre **Personal / Odontólogos** (visible para administradora
 y director médico) para agregar odontólogos y demás personal: nombre, correo,
 rol, especialidad y cédula profesional (odontólogos/director), contraseña
-inicial (mínimo 8 caracteres) y, para cuentas de paciente, el paciente
+inicial (mínimo 10 caracteres, con letra y número o símbolo) y, para cuentas de paciente, el paciente
 vinculado. Desde ahí también se edita nombre/rol/especialidad/cédula/estatus,
 se desactiva o reactiva una cuenta (las desactivadas no pueden iniciar
 sesión ni aparecen en selectores) y, solo como administradora, se restablece
@@ -131,3 +131,17 @@ verde oliva y verde bosque, serif editorial en títulos— se aplica a todos
 los módulos internos. Sin fuentes ni imágenes externas bloqueantes;
 WhatsApp, correo, IA y 3D clínico quedan pendientes de conexión y no se
 simulan como operativos.
+
+## Instalación y ejecución local
+```bash
+npm install
+cp .env.example .env      # completa DATABASE_URL, JWT_SECRET, DEMO_PASSWORD
+npm run dev               # http://localhost:3000
+```
+Requiere Node ≥ 20 y PostgreSQL. Variables en `.env.example` (nunca subas `.env`).
+
+## Pruebas
+`npm test` (unitarias + integración con pg-mem), `npm run check` (sintaxis). CI: `.github/workflows/ci.yml`.
+
+## Seguridad y documentación
+Cabeceras de seguridad, HTTPS forzado en producción, límite de intentos de acceso, política de contraseñas, auditoría sin datos personales. Detalle, riesgos pendientes, arquitectura, respaldo/recuperación y roadmap en la carpeta [`docs/`](docs/). `GET /api/health` (vivo) y `GET /api/health/ready` (base de datos).

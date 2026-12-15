@@ -12,7 +12,19 @@ const ROLE_LABELS = Object.fromEntries(ROLE_LIST);
 const SPECIALTIES = ['Odontología general','Ortodoncia','Endodoncia','Periodoncia',
   'Implantología','Odontopediatría','Cirugía maxilofacial','Rehabilitación oral','Estética dental'];
 
+// Evita registros duplicados por doble clic: una misma petición de escritura
+// (método + ruta + cuerpo) no se reenvía mientras la anterior sigue en curso.
+const inFlight = new Set();
 async function api(path, opts = {}) {
+  const method = opts.method || 'GET';
+  const lockKey = method === 'GET' ? null : `${method} ${path} ${JSON.stringify(opts.body || '')}`;
+  if (lockKey) {
+    if (inFlight.has(lockKey)) throw new Error('La operación ya se está procesando. Espera un momento.');
+    inFlight.add(lockKey);
+  }
+  try { return await apiRequest(path, opts); } finally { if (lockKey) inFlight.delete(lockKey); }
+}
+async function apiRequest(path, opts = {}) {
   const r = await fetch(path, {
     method: opts.method || 'GET',
     headers: { 'Content-Type': 'application/json',
@@ -21,6 +33,7 @@ async function api(path, opts = {}) {
   });
   const data = await r.json().catch(() => ({}));
   if (r.status === 401 && session) { logout(); throw new Error('Sesión expirada'); }
+  if (r.status === 429) throw new Error(data.error || 'Demasiadas solicitudes. Espera un momento.');
   if (!r.ok) throw new Error(data.error || 'Error ' + r.status);
   return data;
 }
@@ -30,6 +43,21 @@ function logout() {
   $('#otp-form').hidden = true; $('#login-form').hidden = false;
 }
 $('#logout').onclick = logout;
+// Cierre de sesión por inactividad (15 min sin interacción).
+const IDLE_MS = 15 * 60e3;
+let idleTimer = null;
+function resetIdle() {
+  clearTimeout(idleTimer);
+  if (!session) return;
+  idleTimer = setTimeout(() => {
+    if (!session) return;
+    logout();
+    alert('Tu sesión se cerró por inactividad.');
+  }, IDLE_MS);
+}
+['click', 'keydown', 'mousemove', 'touchstart', 'scroll'].forEach(ev =>
+  document.addEventListener(ev, resetIdle, { passive: true }));
+resetIdle();
 
 // ---------- Login ----------
 async function loadAccounts() {
@@ -183,7 +211,8 @@ const RENDER = {
     <form id="p-form">
       <label>Nombre<input id="p-name" required></label>
       <label>Correo<input id="p-email" type="email"></label>
-      <label>Teléfono<input id="p-phone"></label>
+      <label>Teléfono<input id="p-phone" type="tel" maxlength="30" placeholder="55 1234 5678"></label>
+      <label>Fecha de nacimiento<input id="p-birth" type="date" max="${new Date().toISOString().slice(0, 10)}"></label>
       <label>Alergias<input id="p-allergies"></label>
       <button>Registrar</button><p id="p-error" class="error" hidden></p>
     </form></div>`;
@@ -196,12 +225,19 @@ const RENDER = {
     };
     $('#p-form').onsubmit = async e => {
       e.preventDefault();
+      const body = { name: $('#p-name').value, email: $('#p-email').value,
+        phone: $('#p-phone').value, birth_date: $('#p-birth').value, allergies: $('#p-allergies').value };
+      const btn = e.submitter || $('#p-form button'); if (btn) btn.disabled = true;
       try {
-        await api('/api/patients', { method: 'POST', body: {
-          name: $('#p-name').value, email: $('#p-email').value,
-          phone: $('#p-phone').value, allergies: $('#p-allergies').value } });
+        try { await api('/api/patients', { method: 'POST', body }); }
+        catch (err) {
+          if (/Ya existe un paciente/.test(err.message) && confirm(err.message + '.\n¿Registrar de todos modos?')) {
+            await api('/api/patients', { method: 'POST', body: { ...body, confirm_duplicate: true } });
+          } else throw err;
+        }
         go('pacientes');
       } catch (err) { $('#p-error').textContent = err.message; $('#p-error').hidden = false; }
+      finally { if (btn) btn.disabled = false; }
     };
   },
   async tratamientos(c) {
@@ -320,8 +356,8 @@ const RENDER = {
     <form id="staff-form">${staffFields('st')}
       <div class="form-grid">
       <label>Correo<input id="st-email" type="email" required placeholder="nombre@centro.mx"></label>
-      <label>Contraseña inicial<input id="st-password" type="password" required minlength="8"
-        autocomplete="new-password" placeholder="Mínimo 8 caracteres"></label>
+      <label>Contraseña inicial<input id="st-password" type="password" required minlength="10"
+        autocomplete="new-password" placeholder="Mínimo 10 caracteres, con letra y número o símbolo"></label>
       </div>
       <button>Crear cuenta</button></form></div>
     <div class="staff-grid">${staff.map(u => `
@@ -345,7 +381,7 @@ const RENDER = {
           <button>Guardar cambios</button></form>
         ${isAdmin ? `<form id="reset-${u.id}" hidden>
           <label>Nueva contraseña<input id="rs${u.id}-password" type="password" required
-            minlength="8" autocomplete="new-password" placeholder="Mínimo 8 caracteres"></label>
+            minlength="10" autocomplete="new-password" placeholder="Mínimo 10 caracteres, con letra y número o símbolo"></label>
           <button>Restablecer contraseña</button></form>` : ''}
       </div>`).join('')}</div>`;
     const showError = e => { const el = $('#staff-error'); el.textContent = e.message; el.hidden = false; };
@@ -516,8 +552,8 @@ async function openPatient(id) {
     <div class="card"><h2>Fotos y radiografías</h2>
       ${d.images.map(i => `<p>${esc(i.kind)} · ${esc(i.filename)} <small>${dt(i.created_at)}</small></p>`).join('') ||
         '<p>Sin archivos registrados. DICOM: integración futura.</p>'}
-      <form id="img-form"><label>Tipo<select id="img-kind"><option>Foto</option><option>Radiografía</option></select></label>
-      <label>Nombre de archivo<input id="img-name" required placeholder="radiografia-46.jpg"></label>
+      <form id="img-form"><label>Tipo<select id="img-kind"><option>Foto</option><option>Radiografía</option><option>Panorámica</option><option>Escaneo</option><option>Documento</option></select></label>
+      <label>Nombre de archivo<input id="img-name" required placeholder="radiografia-46.jpg" accept=".jpg,.jpeg,.png,.webp,.dcm,.pdf"></label>
       <button>Registrar archivo</button><p id="img-error" class="error" hidden></p></form></div>
   </div>
   <h2>Presupuestos del paciente</h2>
@@ -577,6 +613,8 @@ function bindBudgets(c) {
   c.querySelectorAll('[data-pay]').forEach(b => b.onclick = async () => {
     const amount = prompt('Monto del pago:');
     if (!amount) return;
+    if (!(Number(amount) > 0)) { alert('Ingresa un importe válido mayor a cero'); return; }
+    if (!confirm(`¿Confirmas registrar un pago de ${money(Number(amount))}?`)) return;
     try {
       await api(`/api/budgets/${b.dataset.pay}/payments`,
         { method: 'POST', body: { amount: Number(amount), method: 'Tarjeta' } });
