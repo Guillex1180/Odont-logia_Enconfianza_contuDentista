@@ -75,7 +75,7 @@ function validDateTime(v) {
   return Number.isNaN(d.getTime()) ? null : d;
 }
 
-const APPOINTMENT_STATUSES = ['Confirmada', 'Pendiente', 'En sala', 'Atendida', 'Cancelada', 'No asistió'];
+const APPOINTMENT_STATUSES = ['Confirmada', 'Pendiente', 'En sala', 'Atendida', 'Cancelada', 'No asistió', 'Solicitó reagendar'];
 const TREATMENT_STATUSES = ['En curso', 'Completado', 'Pausado', 'Cancelado'];
 
 // Imágenes clínicas: solo el nombre de archivo se registra (no hay subida

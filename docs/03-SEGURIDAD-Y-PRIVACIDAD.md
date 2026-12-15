@@ -31,3 +31,9 @@
 
 ## Respaldo y recuperación
 Ver `09-DESPLIEGUE.md`.
+
+## WhatsApp Cloud API
+- Token solo en el backend; `/api/whatsapp/status` es público y devuelve únicamente `configured` y el enlace wa.me.
+- Webhook POST con `WHATSAPP_APP_SECRET`: firma HMAC-SHA256 obligatoria. **Sin esa variable el webhook acepta cualquier POST** (cualquiera podría falsificar confirmaciones): definirla en producción.
+- Los teléfonos no se escriben en la auditoría. El nombre y teléfono del paciente se envían a Meta (tercero): requiere aviso de privacidad y consentimiento del paciente.
+- Los errores de Meta se muestran a personal autorizado; no incluyen el token.

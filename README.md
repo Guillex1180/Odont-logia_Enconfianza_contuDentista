@@ -145,3 +145,11 @@ Requiere Node ≥ 20 y PostgreSQL. Variables en `.env.example` (nunca subas `.en
 
 ## Seguridad y documentación
 Cabeceras de seguridad, HTTPS forzado en producción, límite de intentos de acceso, política de contraseñas, auditoría sin datos personales. Detalle, riesgos pendientes, arquitectura, respaldo/recuperación y roadmap en la carpeta [`docs/`](docs/). `GET /api/health` (vivo) y `GET /api/health/ready` (base de datos).
+
+## WhatsApp Cloud API (recordatorios y confirmaciones)
+Envíos y eventos reales de Meta; no existe modo simulado.
+1. En Meta crea la plantilla (idioma `es_MX`, categoría Utilidad) con 4 variables en el cuerpo: `{{1}}` paciente, `{{2}}` fecha, `{{3}}` hora, `{{4}}` odontólogo, y dos botones de respuesta rápida: **Confirmar** y **Reagendar**.
+2. Define en Render las variables `WHATSAPP_API_VERSION`, `WHATSAPP_PHONE_NUMBER_ID`, `WHATSAPP_ACCESS_TOKEN`, `WHATSAPP_VERIFY_TOKEN`, `WHATSAPP_TEMPLATE_REMINDER` (y, recomendado, `WHATSAPP_APP_SECRET`; opcional `WHATSAPP_PUBLIC_NUMBER` para el enlace wa.me).
+3. En Meta configura el webhook: `https://<tu-dominio>/api/whatsapp/webhook`, con tu `WHATSAPP_VERIFY_TOKEN`, y suscríbete al campo `messages`.
+4. En **Agenda**: botón "Enviar recordatorio WhatsApp" por cita y "Enviar recordatorios (citas en las próximas 24 h)". Estados: Enviado, Entregado, Leído, Confirmada, Solicitó reagendar o el error exacto de Meta. El disparador de 24 h es manual (no hay programador automático).
+Los datos de la cita (teléfono, fecha, hora, odontólogo) salen de la base de datos; el teléfono del cliente solo se usa si el paciente no tiene uno registrado.

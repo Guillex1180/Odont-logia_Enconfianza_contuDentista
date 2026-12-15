@@ -8,6 +8,7 @@ let currentPatient = null, selectedTooth = '46', agendaMode = 'dia', staffMsg = 
 const ROLE_LIST = [['dentist','Odontólogo'],['director','Director médico'],['reception','Recepción'],
   ['assistant','Asistente'],['finance','Finanzas'],['inventory','Inventario'],
   ['admin','Administrador'],['patient','Paciente']];
+const WA_ROLES = ['admin', 'director', 'dentist', 'reception'];
 const ROLE_LABELS = Object.fromEntries(ROLE_LIST);
 const SPECIALTIES = ['Odontología general','Ortodoncia','Endodoncia','Periodoncia',
   'Implantología','Odontopediatría','Cirugía maxilofacial','Rehabilitación oral','Estética dental'];
@@ -34,7 +35,7 @@ async function apiRequest(path, opts = {}) {
   const data = await r.json().catch(() => ({}));
   if (r.status === 401 && session) { logout(); throw new Error('Sesión expirada'); }
   if (r.status === 429) throw new Error(data.error || 'Demasiadas solicitudes. Espera un momento.');
-  if (!r.ok) throw new Error(data.error || 'Error ' + r.status);
+  if (!r.ok) { const err = new Error(data.error || 'Error ' + r.status); err.whatsapp = data.whatsapp; throw err; }
   return data;
 }
 function logout() {
@@ -170,11 +171,16 @@ const RENDER = {
     c.innerHTML = `<h1>Agenda</h1>
     <p>${['dia','semana','mes'].map(m =>
       `<button data-mode="${m}" class="seg ${agendaMode === m ? 'active' : ''}">${m}</button>`).join(' ')}</p>
-    ${table(['Paciente','Odontólogo','Consultorio','Inicio','Fin','Motivo','Estatus'],
+    ${WA_ROLES.includes(session.role) ? `<p><button id="wa-due" class="ghost">Enviar recordatorios WhatsApp (citas en las próximas 24 h)</button></p>
+    <div id="wa-result" class="muted" role="status" aria-live="polite"></div>` : ''}
+    ${table(['Paciente','Odontólogo','Consultorio','Inicio','Fin','Motivo','Estatus','WhatsApp'],
       shown.map(r => `<tr><td>${esc(r.patient_name)}</td><td>${esc(r.dentist)}</td><td>${esc(r.office)}</td>
         <td>${dt(r.starts_at)}</td><td>${dt(r.ends_at)}</td><td>${esc(r.reason)}</td>
-        <td><span class="badge">${esc(r.status)}</span></td></tr>`).join('') ||
-        '<tr><td colspan="7">Sin citas en este periodo</td></tr>')}
+        <td><span class="badge">${esc(r.status)}</span></td>
+        <td><span class="badge ${r.wa_status === 'failed' ? 'warn' : ''}" id="wa-st-${r.id}">${esc(r.wa_label || 'Sin enviar')}</span>
+          ${r.wa_status === 'failed' && r.wa_error ? `<br><small class="error">${esc(r.wa_error)}</small>` : ''}
+          ${WA_ROLES.includes(session.role) && r.status !== 'Cancelada' ? `<br><button class="ghost" data-wa="${r.id}">Enviar recordatorio WhatsApp</button>` : ''}</td></tr>`).join('') ||
+        '<tr><td colspan="8">Sin citas en este periodo</td></tr>')}
     <div class="card" style="margin-top:16px"><h2>Nueva cita (rechaza traslapes)</h2>
     <form id="appt-form">
       <label>Paciente<select id="a-patient">${patients.map(p =>
@@ -189,6 +195,26 @@ const RENDER = {
       <label>Motivo<input id="a-reason"></label>
       <button ${dentists.length ? '' : 'disabled'}>Agendar</button><p id="a-error" class="error" hidden></p>
     </form></div>`;
+    c.querySelectorAll('[data-wa]').forEach(b => b.onclick = async () => {
+      b.disabled = true;
+      try {
+        await api('/api/whatsapp/send-reminder', { method: 'POST', body: { appointmentId: Number(b.dataset.wa) } });
+        go('agenda');
+      } catch (e) {
+        alert('WhatsApp: ' + e.message + (e.whatsapp && e.whatsapp.detail ? '\n' + JSON.stringify(e.whatsapp.detail) : ''));
+        go('agenda');
+      }
+    });
+    if ($('#wa-due')) $('#wa-due').onclick = async () => {
+      $('#wa-due').disabled = true;
+      $('#wa-result').textContent = 'Enviando…';
+      try {
+        const r = await api('/api/whatsapp/send-due-reminders', { method: 'POST' });
+        $('#wa-result').innerHTML = `Citas en 24 h sin recordatorio: ${r.total}. Enviadas: ${r.sent}. Con error: ${r.failed}.` +
+          r.results.filter(x => !x.ok).map(x => `<br><span class="error">Cita ${x.appointmentId}: ${esc(x.error)}</span>`).join('');
+      } catch (e) { $('#wa-result').innerHTML = `<span class="error">${esc(e.message)}</span>`; }
+      $('#wa-due').disabled = false;
+    };
     c.querySelectorAll('[data-mode]').forEach(b =>
       b.onclick = () => { agendaMode = b.dataset.mode; go('agenda'); });
     $('#appt-form').onsubmit = async e => {
@@ -644,6 +670,18 @@ function bindPrint(c) {
 }
 
 loadAccounts();
+(async function loadWhatsappStatus() {
+  try {
+    const r = await fetch('/api/whatsapp/status');
+    const d = await r.json();
+    $('#wa-badge').textContent = d.configured ? 'WhatsApp conectado' : 'WhatsApp no configurado';
+    $('#wa-badge').className = 'badge' + (d.configured ? '' : ' warn');
+    $('#wa-text').textContent = d.configured
+      ? 'Enviamos recordatorios y confirmaciones de citas por WhatsApp.'
+      : 'Los recordatorios por WhatsApp se activarán cuando el centro complete la configuración.';
+    if (d.link) { $('#wa-link').href = d.link; $('#wa-link').hidden = false; }
+  } catch { $('#wa-text').textContent = 'No se pudo consultar el estado de WhatsApp.'; $('#wa-badge').textContent = 'Sin datos'; }
+})();
 if (session) showApp();
 
 // ---------- Landing editorial (solo presentación, sin rutas nuevas) ----------
@@ -784,7 +822,7 @@ if (session) showApp();
     [/especialista|doctor|odontólog/i, 'Somos cinco especialistas: odontología general, ortodoncia, endodoncia, periodoncia e implantología. Sus perfiles están en la sección Especialistas.'],
     [/portal|presupuesto|saldo|pago/i, 'En tu portal del paciente consultas próxima cita, plan de tratamiento, odontograma, presupuestos, pagos y saldos. Entra desde “Portal del paciente”.'],
     [/precio|costo|cuánto/i, 'Cada plan se cotiza tras valoración, con presupuesto claro e imprimible antes de comenzar. Agenda tu valoración para una cifra a tu medida.'],
-    [/humano|persona|equipo|whatsapp|teléfono|contacto/i, 'Te derivo con el equipo: usa “Agendar cita” o la sección Contacto. WhatsApp y correo públicos están pendientes de conexión en esta versión.'],
+    [/humano|persona|equipo|whatsapp|teléfono|contacto/i, 'Te derivo con el equipo: usa “Agendar cita” o la sección Contacto. Para WhatsApp usa el enlace de la sección Contacto cuando esté disponible.'],
     [/dolor|urgencia|emergencia/i, 'Si tienes dolor o una urgencia, contacta de inmediato al equipo por los canales de la clínica o acude a urgencias. Yo no puedo diagnosticar.'],
   ];
   const answer = q => {

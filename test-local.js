@@ -19,6 +19,19 @@ process.env.RATE_LIMIT_AUTH_MAX = '10000'; // el limitador se prueba aparte (tes
 // a cada conexión del pool y las tablas sí quedan en el esquema dental.
 process.env.DB_SCHEMA = 'dental';
 process.env.PORT = '3107';
+// Meta (graph.facebook.com) se sustituye SOLO en las pruebas: la app no tiene
+// ningún modo simulado. Se registran las peticiones para verificar el contrato.
+const metaCalls = [];
+let metaMode = 'ok';
+const realFetch = global.fetch;
+global.fetch = async (url, opts) => {
+  if (!String(url).startsWith('https://graph.facebook.com/')) return realFetch(url, opts);
+  metaCalls.push({ url: String(url), headers: opts.headers, body: JSON.parse(opts.body) });
+  if (metaMode === 'error') {
+    return new Response(JSON.stringify({ error: { message: '(#132001) Template name does not exist in the translation', type: 'OAuthException', code: 132001, fbtrace_id: 'ABC' } }), { status: 400 });
+  }
+  return new Response(JSON.stringify({ messaging_product: 'whatsapp', contacts: [{ wa_id: '5215512345678' }], messages: [{ id: 'wamid.TEST' + metaCalls.length }] }), { status: 200 });
+};
 
 require('./server/index.js');
 const sleep = ms => new Promise(r => setTimeout(r, ms));
@@ -174,6 +187,98 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
       !r.d.some(a => a.action === 'paciente_creado' && /Ficticio/.test(a.details || '')));
     r = await j('/api/reports/pacientes.csv', { token: admin });
     check('CSV sin respuestas de error', r.status === 200);
+    // ---- WhatsApp Cloud API ----
+    const WAENV = ['WHATSAPP_API_VERSION', 'WHATSAPP_PHONE_NUMBER_ID', 'WHATSAPP_ACCESS_TOKEN', 'WHATSAPP_VERIFY_TOKEN', 'WHATSAPP_TEMPLATE_REMINDER'];
+    WAENV.forEach(k => delete process.env[k]);
+    const dentistsNow = (await j('/api/dentists', { token: admin })).d;
+    let waAppt = { status: 0, d: {} };
+    for (let i = 0; i < dentistsNow.length && waAppt.status !== 201; i++) {
+      waAppt = await j('/api/appointments', { token: admin, method: 'POST', body: {
+        patient_id: newPatientId, dentist: dentistsNow[i].name, office: 'Consultorio WA ' + i,
+        starts_at: new Date(Date.now() + 20 * 3600e3 + i * 7 * 60e3).toISOString(),
+        ends_at: new Date(Date.now() + 20.5 * 3600e3 + i * 7 * 60e3).toISOString(), reason: 'WA' } });
+    }
+    check('cita de prueba para WhatsApp creada', waAppt.status === 201);
+    const waId = waAppt.d.id;
+    r = await j('/api/whatsapp/send-reminder', { token: admin, method: 'POST', body: { appointmentId: waId } });
+    check('sin variables: error 503 con las variables faltantes, sin fallback ni llamada a Meta',
+      r.status === 503 && r.d.whatsapp.missing.length === 5 && /WHATSAPP_ACCESS_TOKEN/.test(r.d.error) && metaCalls.length === 0);
+    r = await j('/api/whatsapp/status');
+    check('estado público: no configurado y sin token', r.status === 200 && r.d.configured === false && !JSON.stringify(r.d).includes('TOKEN'));
+    process.env.WHATSAPP_API_VERSION = 'v21.0'; process.env.WHATSAPP_PHONE_NUMBER_ID = '1234567890';
+    process.env.WHATSAPP_ACCESS_TOKEN = 'token-secreto-de-prueba'; process.env.WHATSAPP_VERIFY_TOKEN = 'verifica-123';
+    process.env.WHATSAPP_TEMPLATE_REMINDER = 'recordatorio_cita'; process.env.WHATSAPP_PUBLIC_NUMBER = '+52 55 1234 5678';
+    r = await j('/api/whatsapp/status');
+    check('estado público: configurado + enlace wa.me sin token',
+      r.d.configured === true && r.d.link === 'https://wa.me/525512345678' && !JSON.stringify(r.d).includes('token-secreto'));
+    metaMode = 'error';
+    r = await j('/api/whatsapp/send-reminder', { token: admin, method: 'POST', body: { appointmentId: waId } });
+    check('error real de Meta se propaga (mensaje y código)',
+      r.status === 502 && /132001/.test(r.d.error) && r.d.whatsapp.detail.code === 132001 && !JSON.stringify(r.d).includes('token-secreto'));
+    r = await j('/api/appointments', { token: admin });
+    let row = r.d.find(a => a.id === waId);
+    check('el error de Meta queda guardado en la cita', row.wa_status === 'failed' && /132001/.test(row.wa_error) && row.wa_label === 'Falló');
+    metaMode = 'ok';
+    r = await j('/api/whatsapp/send-reminder', { token: admin, method: 'POST', body: { appointmentId: waId } });
+    const call = metaCalls[metaCalls.length - 1];
+    check('envío exitoso guarda wamid y estado Enviado', r.status === 201 && r.d.messageId.startsWith('wamid.') && r.d.appointment.wa_label === 'Enviado');
+    check('petición a Meta: URL, Bearer, plantilla es_MX y 4 parámetros',
+      call.url === 'https://graph.facebook.com/v21.0/1234567890/messages' &&
+      call.headers.Authorization === 'Bearer token-secreto-de-prueba' &&
+      call.body.type === 'template' && call.body.template.name === 'recordatorio_cita' &&
+      call.body.template.language.code === 'es_MX' && call.body.to === '5215512345678' &&
+      call.body.template.components[0].parameters.length === 4 &&
+      call.body.template.components[0].parameters[0].text === 'Paciente Ficticio Uno',
+      JSON.stringify(call.body.to));
+    const wamid = r.d.messageId;
+    r = await j('/api/whatsapp/send-reminder', { token: reception, method: 'POST', body: {} });
+    check('appointmentId obligatorio', r.status === 400);
+    r = await j('/api/whatsapp/send-reminder', { token: patient, method: 'POST', body: { appointmentId: waId } });
+    check('el paciente NO puede enviar recordatorios', r.status === 403);
+    // Webhook: verificación
+    r = await j('/api/whatsapp/webhook?hub.mode=subscribe&hub.verify_token=verifica-123&hub.challenge=987654');
+    check('webhook GET: challenge con token correcto', r.status === 200 && String(r.d) === '987654');
+    r = await j('/api/whatsapp/webhook?hub.mode=subscribe&hub.verify_token=mal&hub.challenge=1');
+    check('webhook GET: 403 con token incorrecto', r.status === 403);
+    // Webhook: estados de entrega (llegan desordenados)
+    const hook = async (value) => j('/api/whatsapp/webhook', { method: 'POST', body: {
+      object: 'whatsapp_business_account', entry: [{ changes: [{ field: 'messages', value }] }] } });
+    const statusOf = async () => (await j('/api/appointments', { token: admin })).d.find(a => a.id === waId);
+    await hook({ statuses: [{ id: wamid, status: 'read' }] });
+    check('estado read → Leído', (await statusOf()).wa_label === 'Leído');
+    await hook({ statuses: [{ id: wamid, status: 'delivered' }] });
+    check('estado no retrocede (delivered tras read)', (await statusOf()).wa_status === 'read');
+    // Webhook: botones
+    await hook({ messages: [{ from: '5215512345678', type: 'button', context: { id: wamid }, button: { text: 'Reagendar', payload: 'Reagendar' } }] });
+    row = await statusOf();
+    check('botón Reagendar por context.id → Solicitó reagendar', row.wa_response === 'reagendar_solicitado' && row.status === 'Solicitó reagendar' && row.wa_label === 'Solicitó reagendar');
+    await hook({ messages: [{ from: '5215512345678', type: 'button', context: { id: 'wamid.DESCONOCIDO' }, button: { text: 'Confirmar', payload: 'Confirmar' } }] });
+    row = await statusOf();
+    check('botón Confirmar con context desconocido: respaldo por teléfono → Confirmada', row.wa_response === 'confirmada' && row.status === 'Confirmada' && row.wa_label === 'Confirmada');
+    await hook({ messages: [{ from: '5215512345678', type: 'text', text: { body: 'hola' } }] });
+    check('mensajes de texto no cambian la cita', (await statusOf()).wa_response === 'confirmada');
+    r = await j('/api/whatsapp/send-reminder', { token: admin, method: 'POST', body: { appointmentId: waId } });
+    const wamid2 = r.d.messageId;
+    check('reenvío genera un nuevo wamid y reinicia el estado', wamid2 !== wamid && r.d.appointment.wa_label === 'Enviado' && r.d.appointment.wa_response === null);
+    await hook({ statuses: [{ id: wamid2, status: 'failed', errors: [{ code: 131026, title: 'Message undeliverable' }] }] });
+    row = await statusOf();
+    check('estado failed guarda el error real', row.wa_status === 'failed' && /131026/.test(row.wa_error));
+    // Disparador de 24 h
+    const before = metaCalls.length;
+    r = await j('/api/whatsapp/send-due-reminders', { token: admin, method: 'POST' });
+    check('disparador 24 h: solo citas próximas sin recordatorio previo', r.status === 200 && r.d.results.every(x => x.appointmentId !== waId) && metaCalls.length - before === r.d.sent);
+    // Firma con App Secret
+    process.env.WHATSAPP_APP_SECRET = 'secreto-app';
+    r = await j('/api/whatsapp/webhook', { method: 'POST', body: { object: 'whatsapp_business_account', entry: [] } });
+    check('webhook POST sin firma válida → 403 cuando hay WHATSAPP_APP_SECRET', r.status === 403);
+    const rawBody = JSON.stringify({ object: 'whatsapp_business_account', entry: [] });
+    const sig = 'sha256=' + require('crypto').createHmac('sha256', 'secreto-app').update(rawBody).digest('hex');
+    const rr = await fetch(base + '/api/whatsapp/webhook', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Hub-Signature-256': sig }, body: rawBody });
+    check('webhook POST con firma válida → 200', rr.status === 200);
+    delete process.env.WHATSAPP_APP_SECRET;
+    r = await j('/api/audit', { token: admin });
+    check('auditoría de WhatsApp sin teléfonos', r.d.some(a => a.action === 'whatsapp_recordatorio_enviado') && !r.d.some(a => /5215512345678|55 1234 5678/.test(a.details || '')));
+    WAENV.forEach(k => delete process.env[k]);
     r = await j('/');
     check('frontend servido', r.status === 200 && String(r.d).includes('Dental Intelligence'));
 

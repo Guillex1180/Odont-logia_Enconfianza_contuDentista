@@ -138,6 +138,13 @@ async function migrate() {
     starts_at TIMESTAMPTZ NOT NULL, ends_at TIMESTAMPTZ NOT NULL,
     reason TEXT, status TEXT NOT NULL DEFAULT 'Confirmada',
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW());
+  -- WhatsApp Cloud API: seguimiento real de recordatorios (wamid, entrega, respuesta).
+  ALTER TABLE appointments ADD COLUMN IF NOT EXISTS wa_message_id TEXT;
+  ALTER TABLE appointments ADD COLUMN IF NOT EXISTS wa_status TEXT;
+  ALTER TABLE appointments ADD COLUMN IF NOT EXISTS wa_response TEXT;
+  ALTER TABLE appointments ADD COLUMN IF NOT EXISTS wa_error TEXT;
+  ALTER TABLE appointments ADD COLUMN IF NOT EXISTS wa_sent_at TIMESTAMPTZ;
+  ALTER TABLE appointments ADD COLUMN IF NOT EXISTS wa_updated_at TIMESTAMPTZ;
   CREATE TABLE IF NOT EXISTS treatments (
     id SERIAL PRIMARY KEY, patient_id INT REFERENCES patients(id) ON DELETE CASCADE,
     name TEXT NOT NULL, tooth TEXT, dentist TEXT, progress INT NOT NULL DEFAULT 0,

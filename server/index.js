@@ -13,6 +13,7 @@ const jwt = require('jsonwebtoken');
 const { pool, migrate, audit } = require('./db');
 const { seed, hashPassword } = require('./seed');
 const V = require('./validators');
+const WA = require('./whatsapp');
 const { securityHeaders, forceHttps, rateLimit, wrapAsyncHandlers } = require('./security');
 
 const app = express();
@@ -21,7 +22,10 @@ app.set('trust proxy', 1); // Render termina TLS en su proxy
 app.disable('x-powered-by');
 app.use(forceHttps());
 app.use(securityHeaders);
-app.use(express.json({ limit: '1mb' }));
+app.use(express.json({ limit: '1mb', verify: (req, res, buf) => {
+  // Cuerpo crudo solo para verificar la firma del webhook de Meta.
+  if (req.originalUrl.startsWith('/api/whatsapp/webhook')) req.rawBody = buf;
+} }));
 const authLimiter = rateLimit({
   windowMs: 15 * 60e3, max: Number(process.env.RATE_LIMIT_AUTH_MAX) || 30,
   message: 'Demasiados intentos de acceso. Espera unos minutos e inténtalo de nuevo.' });
@@ -465,7 +469,7 @@ app.get('/api/appointments', auth, staffOnly, async (req, res) => {
   const r = await pool.query(
     `SELECT a.*, p.name AS patient_name FROM appointments a
      JOIN patients p ON p.id=a.patient_id ORDER BY a.starts_at LIMIT 200`);
-  res.json(r.rows);
+  res.json(r.rows.map(x => ({ ...x, wa_label: WA.statusLabel(x) })));
 });
 app.post('/api/appointments', auth, requireRoles('admin', 'director', 'dentist', 'reception'), async (req, res) => {
   const { patient_id, dentist, office, starts_at, ends_at, reason } = req.body || {};
@@ -741,6 +745,171 @@ app.put('/api/settings', auth, requireRoles('admin', 'director'), async (req, re
 app.get('/api/audit', auth, requireRoles('admin', 'director'), async (req, res) => {
   const r = await pool.query('SELECT * FROM audit_log ORDER BY id DESC LIMIT 100');
   res.json(r.rows);
+});
+
+
+// ---------- WhatsApp Cloud API (envíos y eventos reales de Meta) ----------
+const WA_ROLES = ['admin', 'director', 'dentist', 'reception'];
+const clip = (v, n) => String(v ?? '').slice(0, n);
+
+// Estado público para la sección Contacto: nunca incluye token ni identificadores.
+app.get('/api/whatsapp/status', (req, res) => {
+  const digits = String(process.env.WHATSAPP_PUBLIC_NUMBER || '').replace(/\D/g, '');
+  res.json({ configured: WA.missingEnv().length === 0,
+    link: digits.length >= 10 ? `https://wa.me/${digits}` : null });
+});
+
+function waLabels(startsAt, tz) {
+  const d = new Date(startsAt);
+  const zone = tz || 'America/Mexico_City';
+  return {
+    dateLabel: new Intl.DateTimeFormat('es-MX', { timeZone: zone, weekday: 'long', day: 'numeric', month: 'long' }).format(d),
+    timeLabel: new Intl.DateTimeFormat('es-MX', { timeZone: zone, hour: '2-digit', minute: '2-digit', hour12: false }).format(d),
+  };
+}
+
+// Envía el recordatorio de una cita. Los datos de la cita salen de la base de
+// datos (no se confía en etiquetas del cliente); patientPhone del cliente solo
+// se usa si el paciente no tiene teléfono registrado.
+async function sendReminderForAppointment(appointmentId, fallbackPhone, user, ip) {
+  const r = await pool.query(
+    `SELECT a.id, a.dentist, a.starts_at, a.status, p.name AS patient_name, p.phone AS patient_phone
+     FROM appointments a JOIN patients p ON p.id=a.patient_id WHERE a.id=$1`, [appointmentId]);
+  const a = r.rows[0];
+  if (!a) throw new WA.WhatsAppError('Cita no encontrada', { httpStatus: 404, code: 'not_found' });
+  if (a.status === 'Cancelada') throw new WA.WhatsAppError('La cita está cancelada: no se envía recordatorio', { httpStatus: 400, code: 'cancelled' });
+  if (new Date(a.starts_at) <= new Date()) throw new WA.WhatsAppError('La cita ya pasó: no se envía recordatorio', { httpStatus: 400, code: 'past' });
+  const to = WA.normalizePhoneE164(a.patient_phone || fallbackPhone);
+  if (!to) throw new WA.WhatsAppError('El paciente no tiene un teléfono válido para WhatsApp (10 dígitos o formato internacional)', { httpStatus: 400, code: 'bad_phone' });
+  const tz = (await pool.query('SELECT timezone FROM settings WHERE id=1')).rows[0]?.timezone;
+  const { dateLabel, timeLabel } = waLabels(a.starts_at, tz);
+  try {
+    const sent = await WA.sendReminderTemplate({ to, patientName: a.patient_name, dateLabel, timeLabel, doctorName: a.dentist });
+    const u = await pool.query(
+      `UPDATE appointments SET wa_message_id=$1, wa_status='sent', wa_response=NULL, wa_error=NULL,
+         wa_sent_at=NOW(), wa_updated_at=NOW() WHERE id=$2 RETURNING *`, [sent.messageId, a.id]);
+    await audit(user.email, ip, 'whatsapp_recordatorio_enviado', `cita ${a.id}`);
+    return { appointment: u.rows[0], messageId: sent.messageId };
+  } catch (e) {
+    if (e instanceof WA.WhatsAppError && e.code !== 'config_missing') {
+      await pool.query(`UPDATE appointments SET wa_status='failed', wa_error=$1, wa_updated_at=NOW() WHERE id=$2`,
+        [clip(e.message, 500), a.id]);
+      await audit(user.email, ip, 'whatsapp_recordatorio_error', `cita ${a.id}: ${clip(e.message, 200)}`);
+    }
+    throw e;
+  }
+}
+function sendWaError(res, e) {
+  if (e instanceof WA.WhatsAppError) {
+    return res.status(e.httpStatus).json({ error: e.message,
+      whatsapp: { code: e.code, detail: e.detail, missing: e.missing } });
+  }
+  throw e;
+}
+
+app.post('/api/whatsapp/send-reminder', auth, requireRoles(...WA_ROLES), async (req, res) => {
+  const body = req.body || {};
+  const id = Number(body.appointmentId);
+  if (!Number.isInteger(id) || id <= 0) return res.status(400).json({ error: 'appointmentId es obligatorio' });
+  try {
+    const out = await sendReminderForAppointment(id, body.patientPhone, req.user, req.ip);
+    res.status(201).json({ ok: true, messageId: out.messageId,
+      appointment: { ...out.appointment, wa_label: WA.statusLabel(out.appointment) } });
+  } catch (e) { sendWaError(res, e); }
+});
+
+// Disparador: citas que empiezan en las próximas 24 h y aún sin recordatorio.
+app.post('/api/whatsapp/send-due-reminders', auth, requireRoles(...WA_ROLES), async (req, res) => {
+  const missing = WA.missingEnv();
+  if (missing.length) {
+    return res.status(503).json({ error: `WhatsApp no está configurado: faltan las variables de entorno ${missing.join(', ')}`,
+      whatsapp: { code: 'config_missing', missing } });
+  }
+  const due = await pool.query(
+    `SELECT id FROM appointments WHERE status <> 'Cancelada' AND wa_message_id IS NULL
+       AND starts_at > $1 AND starts_at <= $2 ORDER BY starts_at LIMIT 100`,
+    [new Date(), new Date(Date.now() + 24 * 3600e3)]);
+  const results = [];
+  for (const row of due.rows) {
+    try {
+      const out = await sendReminderForAppointment(row.id, null, req.user, req.ip);
+      results.push({ appointmentId: row.id, ok: true, messageId: out.messageId });
+    } catch (e) {
+      if (!(e instanceof WA.WhatsAppError)) throw e;
+      results.push({ appointmentId: row.id, ok: false, error: e.message, whatsapp: { code: e.code, detail: e.detail } });
+    }
+  }
+  res.json({ total: results.length, sent: results.filter(x => x.ok).length,
+    failed: results.filter(x => !x.ok).length, results });
+});
+
+// Verificación del webhook (Meta envía hub.mode, hub.verify_token, hub.challenge).
+app.get('/api/whatsapp/webhook', (req, res) => {
+  const expected = String(process.env.WHATSAPP_VERIFY_TOKEN || '');
+  const given = String(req.query['hub.verify_token'] || '');
+  const ok = expected && req.query['hub.mode'] === 'subscribe' &&
+    given.length === expected.length && crypto.timingSafeEqual(Buffer.from(given), Buffer.from(expected));
+  if (!ok) return res.sendStatus(403);
+  res.status(200).type('text/plain').send(String(req.query['hub.challenge'] ?? ''));
+});
+
+async function applyDeliveryStatus(st) {
+  const r = await pool.query('SELECT id, wa_status FROM appointments WHERE wa_message_id=$1', [String(st.id || '')]);
+  const a = r.rows[0];
+  if (!a) return false;
+  const next = WA.nextDeliveryStatus(a.wa_status, st.status);
+  const err = next === 'failed' && Array.isArray(st.errors) && st.errors[0]
+    ? clip(`${st.errors[0].code || ''} ${st.errors[0].title || st.errors[0].message || ''}`.trim(), 500) : null;
+  await pool.query('UPDATE appointments SET wa_status=$1, wa_error=COALESCE($2, wa_error), wa_updated_at=NOW() WHERE id=$3',
+    [next, err, a.id]);
+  return true;
+}
+async function findAppointmentForReply(message) {
+  const ctx = message.context && message.context.id;
+  if (ctx) {
+    const r = await pool.query('SELECT id FROM appointments WHERE wa_message_id=$1', [String(ctx)]);
+    if (r.rows[0]) return r.rows[0].id;
+  }
+  // Respaldo por teléfono: recordatorio más reciente enviado a ese número.
+  const from = String(message.from || '').replace(/\D/g, '');
+  if (!from) return null;
+  const r = await pool.query(
+    `SELECT a.id, p.phone FROM appointments a JOIN patients p ON p.id=a.patient_id
+     WHERE a.wa_message_id IS NOT NULL AND a.status <> 'Cancelada' AND a.starts_at > $1
+     ORDER BY a.wa_sent_at DESC LIMIT 200`, [new Date(Date.now() - 86400e3)]);
+  const hit = r.rows.find(x => WA.normalizePhoneE164(x.phone) === WA.normalizePhoneE164(from));
+  return hit ? hit.id : null;
+}
+async function applyButtonReply(message) {
+  if (message.type !== 'button') return false;
+  const decision = WA.classifyButton(message);
+  if (!decision) return false;
+  const id = await findAppointmentForReply(message);
+  if (!id) return false;
+  const status = decision === 'confirmada' ? 'Confirmada' : 'Solicitó reagendar';
+  await pool.query('UPDATE appointments SET wa_response=$1, status=$2, wa_updated_at=NOW() WHERE id=$3 AND status <> \'Cancelada\'',
+    [decision, status, id]);
+  await audit('whatsapp', null, decision === 'confirmada' ? 'whatsapp_cita_confirmada' : 'whatsapp_reagendar_solicitado', `cita ${id}`);
+  return true;
+}
+
+app.post('/api/whatsapp/webhook', async (req, res) => {
+  // Con WHATSAPP_APP_SECRET definido se exige la firma X-Hub-Signature-256:
+  // evita que un tercero falsifique confirmaciones de citas.
+  const secret = process.env.WHATSAPP_APP_SECRET;
+  if (secret && !WA.verifySignature(req.rawBody, req.get('x-hub-signature-256'), secret)) {
+    return res.sendStatus(403);
+  }
+  const body = req.body || {};
+  if (body.object !== 'whatsapp_business_account') return res.sendStatus(404);
+  for (const entry of body.entry || []) {
+    for (const change of entry.changes || []) {
+      const value = change.value || {};
+      for (const st of value.statuses || []) await applyDeliveryStatus(st);
+      for (const m of value.messages || []) await applyButtonReply(m);
+    }
+  }
+  res.sendStatus(200);
 });
 
 // Errores async de la API: respuesta JSON en vez de petición colgada.

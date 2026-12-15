@@ -21,7 +21,7 @@
     "test": "node test-unit.js && node test-local.js",
     "test:unit": "node test-unit.js",
     "test:integration": "node test-local.js",
-    "check": "node --check server/index.js && node --check server/db.js && node --check server/seed.js && node --check server/security.js && node --check server/validators.js && node --check public/app.js"
+    "check": "node --check server/index.js && node --check server/db.js && node --check server/seed.js && node --check server/security.js && node --check server/validators.js && node --check server/whatsapp.js && node --check public/app.js"
   },
   "version": "1.0.0"
 }

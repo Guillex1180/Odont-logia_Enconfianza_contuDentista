@@ -68,5 +68,15 @@ t('securityHeaders: HSTS solo con HTTPS', () => {
   securityHeaders({ secure: true, path: '/api/x' }, res, () => {});
   assert(h['Strict-Transport-Security']); assert.strictEqual(h['Cache-Control'], 'no-store');
 });
+const W = require('./server/whatsapp');
+t('E.164: 10 dígitos MX → 521…', () => assert.strictEqual(W.normalizePhoneE164('55 1234 5678'), '5215512345678'));
+t('E.164: 52 + 10 → 521…', () => assert.strictEqual(W.normalizePhoneE164('+52 (55) 1234-5678'), '5215512345678'));
+t('E.164: 521… se conserva', () => assert.strictEqual(W.normalizePhoneE164('5215512345678'), '5215512345678'));
+t('E.164: internacional se conserva', () => assert.strictEqual(W.normalizePhoneE164('+1 415 555 2671'), '14155552671'));
+t('E.164: inválido → null', () => assert.strictEqual(W.normalizePhoneE164('123'), null));
+t('WhatsApp: variables faltantes', () => assert.deepStrictEqual(W.missingEnv({ WHATSAPP_API_VERSION: 'v21.0' }).length, 4));
+t('WhatsApp: estado no retrocede', () => { assert.strictEqual(W.nextDeliveryStatus('read', 'delivered'), 'read'); assert.strictEqual(W.nextDeliveryStatus('sent', 'delivered'), 'delivered'); });
+t('WhatsApp: botones', () => { assert.strictEqual(W.classifyButton({ button: { text: 'Confirmar cita' } }), 'confirmada'); assert.strictEqual(W.classifyButton({ button: { text: 'Reagendar' } }), 'reagendar_solicitado'); assert.strictEqual(W.classifyButton({ button: { text: 'Otro' } }), null); });
+t('WhatsApp: firma HMAC', () => { const c = require('crypto'); const sig = 'sha256=' + c.createHmac('sha256', 'k').update('{}').digest('hex'); assert(W.verifySignature(Buffer.from('{}'), sig, 'k')); assert(!W.verifySignature(Buffer.from('{}'), sig, 'otra')); assert(!W.verifySignature(Buffer.from('{}'), undefined, 'k')); });
 console.log(fails === 0 ? '\nTODAS LAS PRUEBAS UNITARIAS PASARON' : `\n${fails} PRUEBAS UNITARIAS FALLARON`);
 process.exit(fails === 0 ? 0 : 1);
