@@ -710,10 +710,46 @@ app.get('/api/portal', auth, requireRoles('patient'), async (req, res) => {
     pool.query('SELECT * FROM treatments WHERE patient_id=$1 ORDER BY id DESC', [id]),
   ]);
   await withPaid(budgets.rows);
-  res.json({ patient: p.rows[0], appointments: appts.rows, budgets: budgets.rows, treatments: treats.rows });
+  const balance = budgets.rows.reduce((s, b) => s + Number(b.amount) - Number(b.discount) - Number(b.paid || 0), 0);
+  res.json({ patient: p.rows[0], appointments: appts.rows, budgets: budgets.rows, treatments: treats.rows,
+    balance, nextAppointment: appts.rows.find(a => new Date(a.starts_at) > new Date() && a.status !== 'Cancelada') || null });
+});
+app.post('/api/portal/appointments/:id/respond', auth, requireRoles('patient'), async (req, res) => {
+  const decision = req.body && req.body.decision;
+  if (!['confirmada', 'reagendar_solicitado'].includes(decision)) {
+    return res.status(400).json({ error: 'decision debe ser confirmada o reagendar_solicitado' });
+  }
+  const status = decision === 'confirmada' ? 'Confirmada' : 'Solicitó reagendar';
+  const r = await pool.query(
+    `UPDATE appointments SET status=$1, wa_response=$2, wa_updated_at=NOW()
+     WHERE id=$3 AND patient_id=$4 AND status <> 'Cancelada' RETURNING *`,
+    [status, decision, Number(req.params.id), req.user.patient_id]);
+  if (!r.rows[0]) return res.status(404).json({ error: 'Cita no encontrada' });
+  await audit(req.user.email, req.ip, decision === 'confirmada' ? 'portal_cita_confirmada' : 'portal_reagendar_solicitado', `cita ${r.rows[0].id}`);
+  res.json({ appointment: { ...r.rows[0], wa_label: WA.statusLabel(r.rows[0]) } });
 });
 
 // ---------- Reportes CSV, configuración y auditoría ----------
+app.get('/api/reports/summary', auth, requireRoles('admin', 'director', 'finance'), wrap(async (req, res) => {
+  const [patients, appts, wa, budgets, low] = await Promise.all([
+    pool.query('SELECT COUNT(*)::int AS total FROM patients'),
+    pool.query('SELECT status, COUNT(*)::int AS total FROM appointments GROUP BY status ORDER BY status'),
+    pool.query(`SELECT COALESCE(wa_response, wa_status, 'sin_enviar') AS estado, COUNT(*)::int AS total
+                FROM appointments GROUP BY COALESCE(wa_response, wa_status, 'sin_enviar') ORDER BY estado`),
+    pool.query('SELECT * FROM budgets'),
+    pool.query('SELECT COUNT(*)::int AS total FROM inventory WHERE stock <= min_stock'),
+  ]);
+  await withPaid(budgets.rows);
+  const billed = budgets.rows.reduce((s, b) => s + Number(b.amount) - Number(b.discount), 0);
+  const paid = budgets.rows.reduce((s, b) => s + Number(b.paid || 0), 0);
+  const reschedule = await pool.query(
+    `SELECT a.id, p.name AS paciente, a.starts_at, a.dentist FROM appointments a
+     JOIN patients p ON p.id=a.patient_id WHERE a.status='Solicitó reagendar' ORDER BY a.starts_at`);
+  res.json({ patients: patients.rows[0].total, appointmentsByStatus: appts.rows,
+    whatsapp: wa.rows, billed, paid, balance: billed - paid,
+    lowInventory: low.rows[0].total, rescheduleRequests: reschedule.rows,
+    autoReminders: process.env.WHATSAPP_AUTO_REMINDERS === 'true' });
+}));
 app.get('/api/reports/:kind.csv', auth, requireRoles('admin', 'director', 'finance'), async (req, res) => {
   const kinds = {
     pacientes: 'SELECT id, name, email, phone, status FROM patients ORDER BY id',
@@ -824,12 +860,7 @@ app.post('/api/whatsapp/send-reminder', auth, requireRoles(...WA_ROLES), async (
 });
 
 // Disparador: citas que empiezan en las próximas 24 h y aún sin recordatorio.
-app.post('/api/whatsapp/send-due-reminders', auth, requireRoles(...WA_ROLES), async (req, res) => {
-  const missing = WA.missingEnv();
-  if (missing.length) {
-    return res.status(503).json({ error: `WhatsApp no está configurado: faltan las variables de entorno ${missing.join(', ')}`,
-      whatsapp: { code: 'config_missing', missing } });
-  }
+async function runDueReminders(user, ip) {
   const due = await pool.query(
     `SELECT id FROM appointments WHERE status <> 'Cancelada' AND wa_message_id IS NULL
        AND starts_at > $1 AND starts_at <= $2 ORDER BY starts_at LIMIT 100`,
@@ -837,15 +868,23 @@ app.post('/api/whatsapp/send-due-reminders', auth, requireRoles(...WA_ROLES), as
   const results = [];
   for (const row of due.rows) {
     try {
-      const out = await sendReminderForAppointment(row.id, null, req.user, req.ip);
+      const out = await sendReminderForAppointment(row.id, null, user, ip);
       results.push({ appointmentId: row.id, ok: true, messageId: out.messageId });
     } catch (e) {
       if (!(e instanceof WA.WhatsAppError)) throw e;
       results.push({ appointmentId: row.id, ok: false, error: e.message, whatsapp: { code: e.code, detail: e.detail } });
     }
   }
-  res.json({ total: results.length, sent: results.filter(x => x.ok).length,
-    failed: results.filter(x => !x.ok).length, results });
+  return { total: results.length, sent: results.filter(x => x.ok).length,
+    failed: results.filter(x => !x.ok).length, results };
+}
+app.post('/api/whatsapp/send-due-reminders', auth, requireRoles(...WA_ROLES), async (req, res) => {
+  const missing = WA.missingEnv();
+  if (missing.length) {
+    return res.status(503).json({ error: `WhatsApp no está configurado: faltan las variables de entorno ${missing.join(', ')}`,
+      whatsapp: { code: 'config_missing', missing } });
+  }
+  res.json(await runDueReminders(req.user, req.ip));
 });
 
 // Verificación del webhook (Meta envía hub.mode, hub.verify_token, hub.challenge).
@@ -971,5 +1010,13 @@ const PORT = process.env.PORT || 3000;
 (async () => {
   await migrate();
   await seed();
+  if (process.env.WHATSAPP_AUTO_REMINDERS === 'true' && WA.missingEnv().length === 0) {
+    const tick = () => runDueReminders({ email: 'sistema' }, null)
+      .then(r => { if (r.total) console.log(`[WhatsApp automático] citas=${r.total} enviadas=${r.sent} errores=${r.failed}`); })
+      .catch(e => console.error('[WhatsApp automático]', e.message));
+    setTimeout(tick, 60e3);
+    setInterval(tick, 15 * 60e3);
+    console.log('[WhatsApp automático] recordatorios 24 h cada 15 min');
+  }
   app.listen(PORT, () => console.log(`Dental Intelligence Centro escuchando en puerto ${PORT}`));
 })().catch(e => { console.error('Error al arrancar:', e); process.exit(1); });
