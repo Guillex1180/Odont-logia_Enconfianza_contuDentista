@@ -110,10 +110,11 @@ function classifyButton(message) {
   return null;
 }
 
-// Etiqueta de estado para la interfaz.
+// Etiqueta de estado para la interfaz. La respuesta del paciente manda sobre
+// el estado de entrega: si tocó un botón, el mensaje fue entregado y leído.
 function statusLabel(row) {
-  if (row.wa_response === 'confirmada') return 'Confirmada';
-  if (row.wa_response === 'reagendar_solicitado') return 'Solicitó reagendar';
+  if (row.wa_response === 'confirmada') return 'Confirmada por WhatsApp';
+  if (row.wa_response === 'reagendar_solicitado') return 'Solicitó reagendar por WhatsApp';
   return { sent: 'Enviado', delivered: 'Entregado', read: 'Leído', failed: 'Falló' }[row.wa_status] || null;
 }
 

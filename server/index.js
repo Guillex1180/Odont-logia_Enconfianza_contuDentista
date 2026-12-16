@@ -859,14 +859,43 @@ app.get('/api/whatsapp/webhook', (req, res) => {
 });
 
 async function applyDeliveryStatus(st) {
-  const r = await pool.query('SELECT id, wa_status FROM appointments WHERE wa_message_id=$1', [String(st.id || '')]);
+  const wamid = String(st.id || '');
+  let r = await pool.query('SELECT id, wa_status, wa_response FROM appointments WHERE wa_message_id=$1', [wamid]);
+  if (!r.rows[0] && wamid) {
+    // Carrera real: Meta puede entregar el estado (delivered) antes de que el
+    // envío termine de guardar el wamid. Un reintento corto lo rescata.
+    await new Promise(resolve => setTimeout(resolve, 1500));
+    r = await pool.query('SELECT id, wa_status, wa_response FROM appointments WHERE wa_message_id=$1', [wamid]);
+  }
+  if (!r.rows[0]) {
+    // Respaldo por destinatario: solo si hay exactamente una cita reciente en
+    // estado Enviado/Entregado para ese número (sin ambigüedad).
+    const recipient = WA.normalizePhoneE164(st.recipient_id);
+    if (recipient) {
+      const cand = await pool.query(
+        `SELECT a.id, a.wa_status, a.wa_response, p.phone FROM appointments a
+         JOIN patients p ON p.id=a.patient_id
+         WHERE a.wa_message_id IS NOT NULL AND a.wa_status IN ('sent','delivered')
+           AND a.wa_sent_at > $1 ORDER BY a.wa_sent_at DESC LIMIT 50`,
+        [new Date(Date.now() - 7 * 86400e3)]);
+      const hits = cand.rows.filter(x => WA.normalizePhoneE164(x.phone) === recipient);
+      if (hits.length === 1) r = { rows: hits };
+    }
+  }
   const a = r.rows[0];
-  if (!a) return false;
-  const next = WA.nextDeliveryStatus(a.wa_status, st.status);
+  if (!a) {
+    await audit('whatsapp', null, 'whatsapp_estado_sin_cita', `estado ${clip(st.status, 20)} sin cita coincidente`);
+    return false;
+  }
+  // La respuesta del paciente (botón) implica entregado+leído: un estado de
+  // entrega tardío nunca degrada Confirmada/Reagendar ni baja de Leído.
+  const floor = a.wa_response ? 'read' : a.wa_status;
+  const next = WA.nextDeliveryStatus(floor, st.status);
   const err = next === 'failed' && Array.isArray(st.errors) && st.errors[0]
     ? clip(`${st.errors[0].code || ''} ${st.errors[0].title || st.errors[0].message || ''}`.trim(), 500) : null;
   await pool.query('UPDATE appointments SET wa_status=$1, wa_error=COALESCE($2, wa_error), wa_updated_at=NOW() WHERE id=$3',
     [next, err, a.id]);
+  await audit('whatsapp', null, 'whatsapp_estado_entrega', `cita ${a.id}: ${clip(st.status, 20)}`);
   return true;
 }
 async function findAppointmentForReply(message) {
@@ -892,7 +921,11 @@ async function applyButtonReply(message) {
   const id = await findAppointmentForReply(message);
   if (!id) return false;
   const status = decision === 'confirmada' ? 'Confirmada' : 'Solicitó reagendar';
-  await pool.query('UPDATE appointments SET wa_response=$1, status=$2, wa_updated_at=NOW() WHERE id=$3 AND status <> \'Cancelada\'',
+  // Tocar el botón implica que el mensaje fue entregado y leído: se refleja
+  // en wa_status aunque Meta no haya mandado (o se haya perdido) el estado.
+  await pool.query(
+    `UPDATE appointments SET wa_response=$1, status=$2, wa_status='read', wa_updated_at=NOW()
+     WHERE id=$3 AND status <> 'Cancelada'`,
     [decision, status, id]);
   await audit('whatsapp', null, decision === 'confirmada' ? 'whatsapp_cita_confirmada' : 'whatsapp_reagendar_solicitado', `cita ${id}`);
   return true;
