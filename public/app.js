@@ -326,6 +326,12 @@ const RENDER = {
     const d = await api('/api/portal');
     c.innerHTML = `<h1>Hola, ${esc(d.patient.name)}</h1>
     <div class="grid2">
+      <div class="card"><h2>Próxima cita</h2>${d.nextAppointment ?
+        `<p>${dt(d.nextAppointment.starts_at)} · ${esc(d.nextAppointment.dentist)} · <span class="badge">${esc(d.nextAppointment.status)}</span></p>
+         <p><button data-respond="confirmada" data-id="${d.nextAppointment.id}">Confirmar cita</button>
+         <button class="ghost" data-respond="reagendar_solicitado" data-id="${d.nextAppointment.id}">Solicitar reagendar</button></p>` :
+        '<p>Sin citas próximas</p>'}
+        <p class="muted">Saldo total: <strong>${money(d.balance || 0)}</strong></p><p id="portal-msg"></p></div>
       <div class="card"><h2>Mis citas</h2>${d.appointments.map(a =>
         `<p>${dt(a.starts_at)} · ${esc(a.dentist)} · <span class="badge">${esc(a.status)}</span></p>`).join('') || '<p>Sin citas</p>'}</div>
       <div class="card"><h2>Mis tratamientos</h2>${d.treatments.map(t =>
@@ -340,6 +346,10 @@ const RENDER = {
     <h2>Mis documentos y expediente</h2>
     <div id="unified-record"><p class="muted">Cargando…</p></div>`;
     bindPrint(c);
+    c.querySelectorAll('[data-respond]').forEach(b => b.onclick = async () => {
+      await api(`/api/portal/appointments/${b.dataset.id}/respond`, { method: 'POST', body: { decision: b.dataset.respond } });
+      views.portal(c);
+    });
     const recEl = $('#unified-record');
     if (recEl && window.renderUnifiedRecord) {
       window.renderUnifiedRecord(recEl, d.patient.id, d.patient).catch(e => {
@@ -348,7 +358,19 @@ const RENDER = {
     }
   },
   async reportes(c) {
-    c.innerHTML = `<h1>Reportes</h1><p class="muted">Exportación CSV de datos ficticios.</p>
+    const s = await api('/api/reports/summary');
+    c.innerHTML = `<h1>Reportes del dueño</h1>
+    <div class="grid2">
+      <div class="card"><h2>Operación</h2><p>Pacientes: <strong>${s.patients}</strong></p>
+      ${s.appointmentsByStatus.map(x => `<p>${esc(x.status)}: ${x.total}</p>`).join('')}
+      <p>Inventario bajo: <strong>${s.lowInventory}</strong></p></div>
+      <div class="card"><h2>Cobros y saldos</h2><p>Presupuestado: ${money(s.billed)}</p>
+      <p>Cobrado: ${money(s.paid)}</p><p>Saldo por cobrar: <strong>${money(s.balance)}</strong></p></div>
+      <div class="card"><h2>WhatsApp</h2><p>Recordatorios automáticos 24 h: <strong>${s.autoReminders ? 'activados' : 'desactivados'}</strong></p>
+      ${s.whatsapp.map(x => `<p>${esc(x.estado)}: ${x.total}</p>`).join('')}</div>
+      <div class="card"><h2>Solicitudes de reagendar</h2>
+      ${s.rescheduleRequests.map(x => `<p>${esc(x.paciente)} · ${dt(x.starts_at)} · ${esc(x.dentist)}</p>`).join('') || '<p>Sin solicitudes</p>'}</div>
+    </div><h2>Exportación CSV</h2>
     ${['pacientes','citas','presupuestos','inventario'].map(k =>
       `<p><button data-csv="${k}">Descargar ${k}.csv</button></p>`).join('')}`;
     c.querySelectorAll('[data-csv]').forEach(b => b.onclick = async () => {
