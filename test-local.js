@@ -251,10 +251,14 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
     // Webhook: botones
     await hook({ messages: [{ from: '5215512345678', type: 'button', context: { id: wamid }, button: { text: 'Reagendar', payload: 'Reagendar' } }] });
     row = await statusOf();
-    check('botón Reagendar por context.id → Solicitó reagendar', row.wa_response === 'reagendar_solicitado' && row.status === 'Solicitó reagendar' && row.wa_label === 'Solicitó reagendar');
+    check('botón Reagendar por context.id → Solicitó reagendar', row.wa_response === 'reagendar_solicitado' && row.status === 'Solicitó reagendar' && row.wa_label === 'Solicitó reagendar por WhatsApp' && row.wa_status === 'read');
     await hook({ messages: [{ from: '5215512345678', type: 'button', context: { id: 'wamid.DESCONOCIDO' }, button: { text: 'Confirmar', payload: 'Confirmar' } }] });
     row = await statusOf();
-    check('botón Confirmar con context desconocido: respaldo por teléfono → Confirmada', row.wa_response === 'confirmada' && row.status === 'Confirmada' && row.wa_label === 'Confirmada');
+    check('botón Confirmar con context desconocido: respaldo por teléfono → Confirmada', row.wa_response === 'confirmada' && row.status === 'Confirmada' && row.wa_label === 'Confirmada por WhatsApp' && row.wa_status === 'read');
+    await hook({ statuses: [{ id: wamid, status: 'delivered' }] });
+    row = await statusOf();
+    check('delivered tardío no degrada Confirmada por WhatsApp ni Leído',
+      row.wa_response === 'confirmada' && row.wa_status === 'read' && row.wa_label === 'Confirmada por WhatsApp');
     await hook({ messages: [{ from: '5215512345678', type: 'text', text: { body: 'hola' } }] });
     check('mensajes de texto no cambian la cita', (await statusOf()).wa_response === 'confirmada');
     r = await j('/api/whatsapp/send-reminder', { token: admin, method: 'POST', body: { appointmentId: waId } });
@@ -263,6 +267,13 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
     await hook({ statuses: [{ id: wamid2, status: 'failed', errors: [{ code: 131026, title: 'Message undeliverable' }] }] });
     row = await statusOf();
     check('estado failed guarda el error real', row.wa_status === 'failed' && /131026/.test(row.wa_error));
+    // Estado con wamid desconocido: respaldo por destinatario único
+    r = await j('/api/whatsapp/send-reminder', { token: admin, method: 'POST', body: { appointmentId: waId } });
+    check('reenvío tras failed vuelve a Enviado', r.d.appointment.wa_label === 'Enviado');
+    await hook({ statuses: [{ id: 'wamid.PERDIDO', status: 'delivered', recipient_id: '5215512345678' }] });
+    check('delivered con wamid perdido se rescata por destinatario único', (await statusOf()).wa_label === 'Entregado');
+    await hook({ statuses: [{ id: 'wamid.SIN-CITA', status: 'read', recipient_id: '5215599999999' }] });
+    check('estado sin cita no rompe ni cambia la cita', (await statusOf()).wa_label === 'Entregado');
     // Disparador de 24 h
     const before = metaCalls.length;
     r = await j('/api/whatsapp/send-due-reminders', { token: admin, method: 'POST' });
@@ -277,7 +288,7 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
     check('webhook POST con firma válida → 200', rr.status === 200);
     delete process.env.WHATSAPP_APP_SECRET;
     r = await j('/api/audit', { token: admin });
-    check('auditoría de WhatsApp sin teléfonos', r.d.some(a => a.action === 'whatsapp_recordatorio_enviado') && !r.d.some(a => /5215512345678|55 1234 5678/.test(a.details || '')));
+    check('auditoría de WhatsApp sin teléfonos', r.d.some(a => a.action === 'whatsapp_recordatorio_enviado') && r.d.some(a => a.action === 'whatsapp_estado_entrega') && r.d.some(a => a.action === 'whatsapp_estado_sin_cita') && !r.d.some(a => /5215512345678|55 1234 5678/.test(a.details || '')));
     WAENV.forEach(k => delete process.env[k]);
     r = await j('/');
     check('frontend servido', r.status === 200 && String(r.d).includes('Dental Intelligence'));
