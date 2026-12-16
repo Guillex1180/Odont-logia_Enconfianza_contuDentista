@@ -118,7 +118,7 @@ app.post('/api/auth/login', async (req, res) => {
   const codeHash = crypto.createHash('sha256').update(code).digest('hex');
   await pool.query('INSERT INTO otp_challenges (email, code_hash, expires_at) VALUES ($1,$2,$3)',
     [user.email, codeHash, new Date(Date.now() + 5 * 60e3)]);
-  console.log(`[OTP] Código de verificación para ${user.email} (válido 5 min): ${code}`);
+  console.log('[OTP] Código de verificación emitido (válido 5 min)');
   await audit(user.email, req.ip, 'login_otp_emitido', user.role);
   const show = process.env.SHOW_OTP_ON_SCREEN === 'true';
   res.json({ otp_required: true, email: user.email, delivery: show ? 'screen' : 'log',
@@ -915,7 +915,7 @@ async function findAppointmentForReply(message) {
   return hit ? hit.id : null;
 }
 async function applyButtonReply(message) {
-  if (message.type !== 'button') return false;
+  if (!['button', 'interactive', 'text'].includes(message.type)) return false;
   const decision = WA.classifyButton(message);
   if (!decision) return false;
   const id = await findAppointmentForReply(message);
@@ -936,17 +936,23 @@ app.post('/api/whatsapp/webhook', async (req, res) => {
   // evita que un tercero falsifique confirmaciones de citas.
   const secret = process.env.WHATSAPP_APP_SECRET;
   if (secret && !WA.verifySignature(req.rawBody, req.get('x-hub-signature-256'), secret)) {
+    console.warn('[WhatsApp webhook] rechazado: firma inválida');
+    await audit('whatsapp', null, 'whatsapp_webhook_firma_invalida', null).catch(() => {});
     return res.sendStatus(403);
   }
   const body = req.body || {};
   if (body.object !== 'whatsapp_business_account') return res.sendStatus(404);
+  let statuses = 0, messages = 0, applied = 0;
   for (const entry of body.entry || []) {
     for (const change of entry.changes || []) {
       const value = change.value || {};
-      for (const st of value.statuses || []) await applyDeliveryStatus(st);
-      for (const m of value.messages || []) await applyButtonReply(m);
+      for (const st of value.statuses || []) { statuses++; if (await applyDeliveryStatus(st)) applied++; }
+      for (const m of value.messages || []) { messages++; if (await applyButtonReply(m)) applied++; }
     }
   }
+  // Log operativo sin teléfonos, tokens ni contenido del mensaje.
+  console.log(`[WhatsApp webhook] estados=${statuses} mensajes=${messages} aplicados=${applied}`);
+  await audit('whatsapp', null, 'whatsapp_webhook_recibido', `estados ${statuses}, mensajes ${messages}, aplicados ${applied}`).catch(() => {});
   res.sendStatus(200);
 });
 

@@ -100,11 +100,12 @@ function nextDeliveryStatus(current, incoming) {
   return (DELIVERY_RANK[incoming] > (DELIVERY_RANK[current] || 0)) ? incoming : current;
 }
 
-// Clasifica el clic de un botón de respuesta rápida de la plantilla.
+// Clasifica botón de plantilla, botón interactivo o texto breve del paciente.
 function classifyButton(message) {
   const b = message.button || {};
-  const t = `${b.payload || ''} ${b.text || ''}`.toLowerCase()
-    .normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+  const i = (message.interactive && message.interactive.button_reply) || {};
+  const t = `${b.payload || ''} ${b.text || ''} ${i.id || ''} ${i.title || ''} ${(message.text && message.text.body) || ''}`.toLowerCase()
+    .normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim();
   if (/reagend|reprogram|cambiar|otra fecha|reschedule/.test(t)) return 'reagendar_solicitado';
   if (/confirm|asistire/.test(t)) return 'confirmada';
   return null;
