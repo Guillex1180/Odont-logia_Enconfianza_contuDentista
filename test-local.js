@@ -113,7 +113,18 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
     const patient = await login('paciente@centro.example');
     r = await j('/api/portal', { token: patient });
     check('portal del paciente solo con su información',
-      r.status === 200 && r.d.patient && r.d.appointments.every(a => a.patient_id === r.d.patient.id));
+      r.status === 200 && r.d.patient && r.d.appointments.every(a => a.patient_id === r.d.patient.id) &&
+      typeof r.d.balance === 'number' && 'nextAppointment' in r.d);
+    if (r.d.nextAppointment) {
+      const apptId = r.d.nextAppointment.id;
+      r = await j(`/api/portal/appointments/${apptId}/respond`, { token: patient, method: 'POST', body: { decision: 'reagendar_solicitado' } });
+      check('portal solicita reagendar su cita', r.status === 200 && r.d.appointment.status === 'Solicitó reagendar');
+      r = await j(`/api/portal/appointments/${apptId}/respond`, { token: patient, method: 'POST', body: { decision: 'confirmada' } });
+      check('portal confirma su cita', r.status === 200 && r.d.appointment.status === 'Confirmada');
+    }
+    r = await j('/api/reports/summary', { token: admin });
+    check('reporte del dueño con cobros, WhatsApp y reagendar',
+      r.status === 200 && typeof r.d.balance === 'number' && Array.isArray(r.d.whatsapp) && Array.isArray(r.d.rescheduleRequests));
     r = await j('/api/patients', { token: patient });
     check('paciente NO puede ver la lista de pacientes', r.status === 403);
     r = await j('/api/reports/pacientes.csv', { token: admin });
