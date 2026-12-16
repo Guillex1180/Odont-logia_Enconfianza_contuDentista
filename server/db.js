@@ -138,6 +138,13 @@ async function migrate() {
     starts_at TIMESTAMPTZ NOT NULL, ends_at TIMESTAMPTZ NOT NULL,
     reason TEXT, status TEXT NOT NULL DEFAULT 'Confirmada',
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW());
+  -- WhatsApp Cloud API: seguimiento real de recordatorios (wamid, entrega, respuesta).
+  ALTER TABLE appointments ADD COLUMN IF NOT EXISTS wa_message_id TEXT;
+  ALTER TABLE appointments ADD COLUMN IF NOT EXISTS wa_status TEXT;
+  ALTER TABLE appointments ADD COLUMN IF NOT EXISTS wa_response TEXT;
+  ALTER TABLE appointments ADD COLUMN IF NOT EXISTS wa_error TEXT;
+  ALTER TABLE appointments ADD COLUMN IF NOT EXISTS wa_sent_at TIMESTAMPTZ;
+  ALTER TABLE appointments ADD COLUMN IF NOT EXISTS wa_updated_at TIMESTAMPTZ;
   CREATE TABLE IF NOT EXISTS treatments (
     id SERIAL PRIMARY KEY, patient_id INT REFERENCES patients(id) ON DELETE CASCADE,
     name TEXT NOT NULL, tooth TEXT, dentist TEXT, progress INT NOT NULL DEFAULT 0,
@@ -172,7 +179,43 @@ async function migrate() {
     id SERIAL PRIMARY KEY, patient_id INT REFERENCES patients(id) ON DELETE CASCADE,
     kind TEXT NOT NULL DEFAULT 'Foto', filename TEXT NOT NULL,
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW());
+  -- Expediente clínico unificado (demo): cada paso se guarda por separado
+  -- para no perder avances si se cierra la pantalla a media consulta.
+  CREATE TABLE IF NOT EXISTS record_sections (
+    patient_id INT REFERENCES patients(id) ON DELETE CASCADE,
+    section TEXT NOT NULL, data JSONB NOT NULL DEFAULT '{}',
+    updated_by TEXT, updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    PRIMARY KEY (patient_id, section));
+  CREATE TABLE IF NOT EXISTS consultations (
+    id SERIAL PRIMARY KEY, patient_id INT REFERENCES patients(id) ON DELETE CASCADE,
+    appointment_id INT REFERENCES appointments(id) ON DELETE SET NULL,
+    reason TEXT, notes TEXT, created_by TEXT,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW());
+  CREATE TABLE IF NOT EXISTS treatment_catalog (
+    id SERIAL PRIMARY KEY, name TEXT UNIQUE NOT NULL,
+    price NUMERIC(12,2) NOT NULL DEFAULT 0, active BOOLEAN NOT NULL DEFAULT TRUE);
+  CREATE TABLE IF NOT EXISTS budget_items (
+    id SERIAL PRIMARY KEY, budget_id INT REFERENCES budgets(id) ON DELETE CASCADE,
+    tooth TEXT, procedure TEXT NOT NULL, qty INT NOT NULL DEFAULT 1,
+    unit_price NUMERIC(12,2) NOT NULL DEFAULT 0);
+  ALTER TABLE budgets ADD COLUMN IF NOT EXISTS plan_status TEXT NOT NULL DEFAULT 'propuesto';
+  ALTER TABLE budgets ADD COLUMN IF NOT EXISTS advance NUMERIC(12,2) NOT NULL DEFAULT 0;
+  ALTER TABLE payments ADD COLUMN IF NOT EXISTS concept TEXT;
+  ALTER TABLE payments ADD COLUMN IF NOT EXISTS reference TEXT;
+  ALTER TABLE payments ADD COLUMN IF NOT EXISTS received_by TEXT;
+  ALTER TABLE payments ADD COLUMN IF NOT EXISTS is_credit BOOLEAN NOT NULL DEFAULT FALSE;
   `);
+  // Catálogo demo de tratamientos (precios de demostración, editables).
+  const catalog = [
+    ['Limpieza dental', 800], ['Resina', 1200], ['Endodoncia', 4500],
+    ['Corona', 6500], ['Extracción', 1500], ['Implante', 18000],
+    ['Blanqueamiento', 3500], ['Ortodoncia (valoración)', 1000],
+    ['Prótesis', 9000], ['Selladores', 600]];
+  for (const [name, price] of catalog) {
+    await pool.query(
+      'INSERT INTO treatment_catalog (name, price) VALUES ($1,$2) ON CONFLICT (name) DO NOTHING',
+      [name, price]);
+  }
 }
 
 async function audit(email, ip, action, details) {

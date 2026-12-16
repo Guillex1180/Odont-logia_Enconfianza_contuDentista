@@ -22,7 +22,7 @@ En base limpia (`SEED_DEMO=false`) solo existe la administradora inicial.
 Entra con ella y abre **Personal / Odontólogos** (visible para administradora
 y director médico) para agregar odontólogos y demás personal: nombre, correo,
 rol, especialidad y cédula profesional (odontólogos/director), contraseña
-inicial (mínimo 8 caracteres) y, para cuentas de paciente, el paciente
+inicial (mínimo 10 caracteres, con letra y número o símbolo) y, para cuentas de paciente, el paciente
 vinculado. Desde ahí también se edita nombre/rol/especialidad/cédula/estatus,
 se desactiva o reactiva una cuenta (las desactivadas no pueden iniciar
 sesión ni aparecen en selectores) y, solo como administradora, se restablece
@@ -131,3 +131,39 @@ verde oliva y verde bosque, serif editorial en títulos— se aplica a todos
 los módulos internos. Sin fuentes ni imágenes externas bloqueantes;
 WhatsApp, correo, IA y 3D clínico quedan pendientes de conexión y no se
 simulan como operativos.
+
+## Instalación y ejecución local
+```bash
+npm install
+cp .env.example .env      # completa DATABASE_URL, JWT_SECRET, DEMO_PASSWORD
+npm run dev               # http://localhost:3000
+```
+Requiere Node ≥ 20 y PostgreSQL. Variables en `.env.example` (nunca subas `.env`).
+
+## Pruebas
+`npm test` (unitarias + integración con pg-mem), `npm run check` (sintaxis). CI: `.github/workflows/ci.yml`.
+
+## Seguridad y documentación
+Cabeceras de seguridad, HTTPS forzado en producción, límite de intentos de acceso, política de contraseñas, auditoría sin datos personales. Detalle, riesgos pendientes, arquitectura, respaldo/recuperación y roadmap en la carpeta [`docs/`](docs/). `GET /api/health` (vivo) y `GET /api/health/ready` (base de datos).
+
+## WhatsApp Cloud API (recordatorios y confirmaciones)
+Envíos y eventos reales de Meta; no existe modo simulado.
+1. En Meta crea la plantilla (idioma `es_MX`, categoría Utilidad) con 4 variables en el cuerpo: `{{1}}` paciente, `{{2}}` fecha, `{{3}}` hora, `{{4}}` odontólogo, y dos botones de respuesta rápida: **Confirmar** y **Reagendar**.
+2. Define en Render las variables `WHATSAPP_API_VERSION`, `WHATSAPP_PHONE_NUMBER_ID`, `WHATSAPP_ACCESS_TOKEN`, `WHATSAPP_VERIFY_TOKEN`, `WHATSAPP_TEMPLATE_REMINDER` (y, recomendado, `WHATSAPP_APP_SECRET`; opcional `WHATSAPP_PUBLIC_NUMBER` para el enlace wa.me).
+3. En Meta configura el webhook: `https://<tu-dominio>/api/whatsapp/webhook`, con tu `WHATSAPP_VERIFY_TOKEN`, y suscríbete al campo `messages`.
+4. En **Agenda**: botón "Enviar recordatorio WhatsApp" por cita y "Enviar recordatorios (citas en las próximas 24 h)". Estados: Enviado, Entregado, Leído, Confirmada por WhatsApp, Solicitó reagendar por WhatsApp o el error exacto de Meta. Con `WHATSAPP_AUTO_REMINDERS=true` el servidor revisa cada 15 minutos y envía automáticamente los recordatorios de citas en las próximas 24 h aún sin enviar (en Render gratis, si el servicio duerme, se envían al despertar).
+5. **Publica la app de Meta** (modo Live) antes de uso real: con la app sin publicar, Meta solo entrega webhooks de prueba del panel, así que los estados Entregado/Leído y los botones de pacientes reales pueden no llegar nunca (la cita se queda en "Enviado" aunque el mensaje sí se entregó). Al tocar un botón, el sistema marca Leído + Confirmada/Reagendar por WhatsApp aunque el estado de entrega se haya perdido.
+6. **Token permanente para producción**: el token temporal de "API Setup" vence en ~24 h (Meta responde HTTP 401 al enviar). Para producción genera un token permanente de **usuario del sistema** (Meta Business Settings → Usuarios del sistema → generar token con permisos `whatsapp_business_messaging` y `whatsapp_business_management` sobre la app/WABA) y cárgalo directo en Render como `WHATSAPP_ACCESS_TOKEN`, sin pasarlo por chat ni archivos. Nunca guardes el token en el repo.
+7. **Suscribe la WABA a la app**: configurar el webhook y publicar la app no basta; la cuenta de WhatsApp (WABA) debe estar suscrita a la app (`POST /<WABA_ID>/subscribed_apps` con el token de la app, verificable con `GET /<WABA_ID>/subscribed_apps`). Sin esa suscripción el envío sale, pero Meta nunca entrega Entregado/Leído ni los botones y la agenda se queda en "Enviado" (diagnosticado y corregido el 16 dic 2026). Revisar esta suscripción tras cualquier cambio de app, WABA o número.
+Los datos de la cita (teléfono, fecha, hora, odontólogo) salen de la base de datos; el teléfono del cliente solo se usa si el paciente no tiene uno registrado.
+
+## Expediente clínico unificado (demo, Fase 2)
+
+Expediente por paciente en 6 pasos guardados por separado: privacidad,
+identificación/historia, odontograma Dx/Tx, plan/presupuesto generado desde
+los Tx, consentimiento con firma dibujada y cobros con saldo corrido, más
+consultas por visita, catálogo demo de tratamientos con precios editables,
+recibo por abono y documento unificado imprimible/PDF. Permisos por rol:
+recepción no ve historia clínica, finanzas no ve notas clínicas y el paciente
+solo ve lo suyo. Textos y precios de demostración: revisar con la clínica
+antes de uso real.

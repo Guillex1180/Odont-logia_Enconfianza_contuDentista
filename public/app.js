@@ -8,11 +8,24 @@ let currentPatient = null, selectedTooth = '46', agendaMode = 'dia', staffMsg = 
 const ROLE_LIST = [['dentist','Odontólogo'],['director','Director médico'],['reception','Recepción'],
   ['assistant','Asistente'],['finance','Finanzas'],['inventory','Inventario'],
   ['admin','Administrador'],['patient','Paciente']];
+const WA_ROLES = ['admin', 'director', 'dentist', 'reception'];
 const ROLE_LABELS = Object.fromEntries(ROLE_LIST);
 const SPECIALTIES = ['Odontología general','Ortodoncia','Endodoncia','Periodoncia',
   'Implantología','Odontopediatría','Cirugía maxilofacial','Rehabilitación oral','Estética dental'];
 
+// Evita registros duplicados por doble clic: una misma petición de escritura
+// (método + ruta + cuerpo) no se reenvía mientras la anterior sigue en curso.
+const inFlight = new Set();
 async function api(path, opts = {}) {
+  const method = opts.method || 'GET';
+  const lockKey = method === 'GET' ? null : `${method} ${path} ${JSON.stringify(opts.body || '')}`;
+  if (lockKey) {
+    if (inFlight.has(lockKey)) throw new Error('La operación ya se está procesando. Espera un momento.');
+    inFlight.add(lockKey);
+  }
+  try { return await apiRequest(path, opts); } finally { if (lockKey) inFlight.delete(lockKey); }
+}
+async function apiRequest(path, opts = {}) {
   const r = await fetch(path, {
     method: opts.method || 'GET',
     headers: { 'Content-Type': 'application/json',
@@ -21,7 +34,8 @@ async function api(path, opts = {}) {
   });
   const data = await r.json().catch(() => ({}));
   if (r.status === 401 && session) { logout(); throw new Error('Sesión expirada'); }
-  if (!r.ok) throw new Error(data.error || 'Error ' + r.status);
+  if (r.status === 429) throw new Error(data.error || 'Demasiadas solicitudes. Espera un momento.');
+  if (!r.ok) { const err = new Error(data.error || 'Error ' + r.status); err.whatsapp = data.whatsapp; throw err; }
   return data;
 }
 function logout() {
@@ -30,6 +44,21 @@ function logout() {
   $('#otp-form').hidden = true; $('#login-form').hidden = false;
 }
 $('#logout').onclick = logout;
+// Cierre de sesión por inactividad (15 min sin interacción).
+const IDLE_MS = 15 * 60e3;
+let idleTimer = null;
+function resetIdle() {
+  clearTimeout(idleTimer);
+  if (!session) return;
+  idleTimer = setTimeout(() => {
+    if (!session) return;
+    logout();
+    alert('Tu sesión se cerró por inactividad.');
+  }, IDLE_MS);
+}
+['click', 'keydown', 'mousemove', 'touchstart', 'scroll'].forEach(ev =>
+  document.addEventListener(ev, resetIdle, { passive: true }));
+resetIdle();
 
 // ---------- Login ----------
 async function loadAccounts() {
@@ -142,11 +171,16 @@ const RENDER = {
     c.innerHTML = `<h1>Agenda</h1>
     <p>${['dia','semana','mes'].map(m =>
       `<button data-mode="${m}" class="seg ${agendaMode === m ? 'active' : ''}">${m}</button>`).join(' ')}</p>
-    ${table(['Paciente','Odontólogo','Consultorio','Inicio','Fin','Motivo','Estatus'],
+    ${WA_ROLES.includes(session.role) ? `<p><button id="wa-due" class="ghost">Enviar recordatorios WhatsApp (citas en las próximas 24 h)</button></p>
+    <div id="wa-result" class="muted" role="status" aria-live="polite"></div>` : ''}
+    ${table(['Paciente','Odontólogo','Consultorio','Inicio','Fin','Motivo','Estatus','WhatsApp'],
       shown.map(r => `<tr><td>${esc(r.patient_name)}</td><td>${esc(r.dentist)}</td><td>${esc(r.office)}</td>
         <td>${dt(r.starts_at)}</td><td>${dt(r.ends_at)}</td><td>${esc(r.reason)}</td>
-        <td><span class="badge">${esc(r.status)}</span></td></tr>`).join('') ||
-        '<tr><td colspan="7">Sin citas en este periodo</td></tr>')}
+        <td><span class="badge">${esc(r.status)}</span></td>
+        <td><span class="badge ${r.wa_status === 'failed' ? 'warn' : ''}" id="wa-st-${r.id}">${esc(r.wa_label || 'Sin enviar')}</span>
+          ${r.wa_status === 'failed' && r.wa_error ? `<br><small class="error">${esc(r.wa_error)}</small>` : ''}
+          ${WA_ROLES.includes(session.role) && r.status !== 'Cancelada' ? `<br><button class="ghost" data-wa="${r.id}">Enviar recordatorio WhatsApp</button>` : ''}</td></tr>`).join('') ||
+        '<tr><td colspan="8">Sin citas en este periodo</td></tr>')}
     <div class="card" style="margin-top:16px"><h2>Nueva cita (rechaza traslapes)</h2>
     <form id="appt-form">
       <label>Paciente<select id="a-patient">${patients.map(p =>
@@ -161,6 +195,26 @@ const RENDER = {
       <label>Motivo<input id="a-reason"></label>
       <button ${dentists.length ? '' : 'disabled'}>Agendar</button><p id="a-error" class="error" hidden></p>
     </form></div>`;
+    c.querySelectorAll('[data-wa]').forEach(b => b.onclick = async () => {
+      b.disabled = true;
+      try {
+        await api('/api/whatsapp/send-reminder', { method: 'POST', body: { appointmentId: Number(b.dataset.wa) } });
+        go('agenda');
+      } catch (e) {
+        alert('WhatsApp: ' + e.message + (e.whatsapp && e.whatsapp.detail ? '\n' + JSON.stringify(e.whatsapp.detail) : ''));
+        go('agenda');
+      }
+    });
+    if ($('#wa-due')) $('#wa-due').onclick = async () => {
+      $('#wa-due').disabled = true;
+      $('#wa-result').textContent = 'Enviando…';
+      try {
+        const r = await api('/api/whatsapp/send-due-reminders', { method: 'POST' });
+        $('#wa-result').innerHTML = `Citas en 24 h sin recordatorio: ${r.total}. Enviadas: ${r.sent}. Con error: ${r.failed}.` +
+          r.results.filter(x => !x.ok).map(x => `<br><span class="error">Cita ${x.appointmentId}: ${esc(x.error)}</span>`).join('');
+      } catch (e) { $('#wa-result').innerHTML = `<span class="error">${esc(e.message)}</span>`; }
+      $('#wa-due').disabled = false;
+    };
     c.querySelectorAll('[data-mode]').forEach(b =>
       b.onclick = () => { agendaMode = b.dataset.mode; go('agenda'); });
     $('#appt-form').onsubmit = async e => {
@@ -183,7 +237,8 @@ const RENDER = {
     <form id="p-form">
       <label>Nombre<input id="p-name" required></label>
       <label>Correo<input id="p-email" type="email"></label>
-      <label>Teléfono<input id="p-phone"></label>
+      <label>Teléfono<input id="p-phone" type="tel" maxlength="30" placeholder="55 1234 5678"></label>
+      <label>Fecha de nacimiento<input id="p-birth" type="date" max="${new Date().toISOString().slice(0, 10)}"></label>
       <label>Alergias<input id="p-allergies"></label>
       <button>Registrar</button><p id="p-error" class="error" hidden></p>
     </form></div>`;
@@ -196,12 +251,19 @@ const RENDER = {
     };
     $('#p-form').onsubmit = async e => {
       e.preventDefault();
+      const body = { name: $('#p-name').value, email: $('#p-email').value,
+        phone: $('#p-phone').value, birth_date: $('#p-birth').value, allergies: $('#p-allergies').value };
+      const btn = e.submitter || $('#p-form button'); if (btn) btn.disabled = true;
       try {
-        await api('/api/patients', { method: 'POST', body: {
-          name: $('#p-name').value, email: $('#p-email').value,
-          phone: $('#p-phone').value, allergies: $('#p-allergies').value } });
+        try { await api('/api/patients', { method: 'POST', body }); }
+        catch (err) {
+          if (/Ya existe un paciente/.test(err.message) && confirm(err.message + '.\n¿Registrar de todos modos?')) {
+            await api('/api/patients', { method: 'POST', body: { ...body, confirm_duplicate: true } });
+          } else throw err;
+        }
         go('pacientes');
       } catch (err) { $('#p-error').textContent = err.message; $('#p-error').hidden = false; }
+      finally { if (btn) btn.disabled = false; }
     };
   },
   async tratamientos(c) {
@@ -264,6 +326,12 @@ const RENDER = {
     const d = await api('/api/portal');
     c.innerHTML = `<h1>Hola, ${esc(d.patient.name)}</h1>
     <div class="grid2">
+      <div class="card"><h2>Próxima cita</h2>${d.nextAppointment ?
+        `<p>${dt(d.nextAppointment.starts_at)} · ${esc(d.nextAppointment.dentist)} · <span class="badge">${esc(d.nextAppointment.status)}</span></p>
+         <p><button data-respond="confirmada" data-id="${d.nextAppointment.id}">Confirmar cita</button>
+         <button class="ghost" data-respond="reagendar_solicitado" data-id="${d.nextAppointment.id}">Solicitar reagendar</button></p>` :
+        '<p>Sin citas próximas</p>'}
+        <p class="muted">Saldo total: <strong>${money(d.balance || 0)}</strong></p><p id="portal-msg"></p></div>
       <div class="card"><h2>Mis citas</h2>${d.appointments.map(a =>
         `<p>${dt(a.starts_at)} · ${esc(a.dentist)} · <span class="badge">${esc(a.status)}</span></p>`).join('') || '<p>Sin citas</p>'}</div>
       <div class="card"><h2>Mis tratamientos</h2>${d.treatments.map(t =>
@@ -274,11 +342,35 @@ const RENDER = {
       d.budgets.map(b => { const total = Number(b.amount) - Number(b.discount);
         return `<tr><td>${esc(b.folio)}</td><td>${esc(b.concept)}</td><td>${money(total)}</td>
         <td>${money(b.paid)}</td><td>${money(total - b.paid)}</td>
-        <td><button data-print="${b.id}">Imprimir</button></td></tr>`; }).join(''))}`;
+        <td><button data-print="${b.id}">Imprimir</button></td></tr>`; }).join(''))}
+    <h2>Mis documentos y expediente</h2>
+    <div id="unified-record"><p class="muted">Cargando…</p></div>`;
     bindPrint(c);
+    c.querySelectorAll('[data-respond]').forEach(b => b.onclick = async () => {
+      await api(`/api/portal/appointments/${b.dataset.id}/respond`, { method: 'POST', body: { decision: b.dataset.respond } });
+      views.portal(c);
+    });
+    const recEl = $('#unified-record');
+    if (recEl && window.renderUnifiedRecord) {
+      window.renderUnifiedRecord(recEl, d.patient.id, d.patient).catch(e => {
+        recEl.innerHTML = `<p class="error">${esc(e.message)}</p>`;
+      });
+    }
   },
   async reportes(c) {
-    c.innerHTML = `<h1>Reportes</h1><p class="muted">Exportación CSV de datos ficticios.</p>
+    const s = await api('/api/reports/summary');
+    c.innerHTML = `<h1>Reportes del dueño</h1>
+    <div class="grid2">
+      <div class="card"><h2>Operación</h2><p>Pacientes: <strong>${s.patients}</strong></p>
+      ${s.appointmentsByStatus.map(x => `<p>${esc(x.status)}: ${x.total}</p>`).join('')}
+      <p>Inventario bajo: <strong>${s.lowInventory}</strong></p></div>
+      <div class="card"><h2>Cobros y saldos</h2><p>Presupuestado: ${money(s.billed)}</p>
+      <p>Cobrado: ${money(s.paid)}</p><p>Saldo por cobrar: <strong>${money(s.balance)}</strong></p></div>
+      <div class="card"><h2>WhatsApp</h2><p>Recordatorios automáticos 24 h: <strong>${s.autoReminders ? 'activados' : 'desactivados'}</strong></p>
+      ${s.whatsapp.map(x => `<p>${esc(x.estado)}: ${x.total}</p>`).join('')}</div>
+      <div class="card"><h2>Solicitudes de reagendar</h2>
+      ${s.rescheduleRequests.map(x => `<p>${esc(x.paciente)} · ${dt(x.starts_at)} · ${esc(x.dentist)}</p>`).join('') || '<p>Sin solicitudes</p>'}</div>
+    </div><h2>Exportación CSV</h2>
     ${['pacientes','citas','presupuestos','inventario'].map(k =>
       `<p><button data-csv="${k}">Descargar ${k}.csv</button></p>`).join('')}`;
     c.querySelectorAll('[data-csv]').forEach(b => b.onclick = async () => {
@@ -320,8 +412,8 @@ const RENDER = {
     <form id="staff-form">${staffFields('st')}
       <div class="form-grid">
       <label>Correo<input id="st-email" type="email" required placeholder="nombre@centro.mx"></label>
-      <label>Contraseña inicial<input id="st-password" type="password" required minlength="8"
-        autocomplete="new-password" placeholder="Mínimo 8 caracteres"></label>
+      <label>Contraseña inicial<input id="st-password" type="password" required minlength="10"
+        autocomplete="new-password" placeholder="Mínimo 10 caracteres, con letra y número o símbolo"></label>
       </div>
       <button>Crear cuenta</button></form></div>
     <div class="staff-grid">${staff.map(u => `
@@ -345,7 +437,7 @@ const RENDER = {
           <button>Guardar cambios</button></form>
         ${isAdmin ? `<form id="reset-${u.id}" hidden>
           <label>Nueva contraseña<input id="rs${u.id}-password" type="password" required
-            minlength="8" autocomplete="new-password" placeholder="Mínimo 8 caracteres"></label>
+            minlength="10" autocomplete="new-password" placeholder="Mínimo 10 caracteres, con letra y número o símbolo"></label>
           <button>Restablecer contraseña</button></form>` : ''}
       </div>`).join('')}</div>`;
     const showError = e => { const el = $('#staff-error'); el.textContent = e.message; el.hidden = false; };
@@ -516,8 +608,8 @@ async function openPatient(id) {
     <div class="card"><h2>Fotos y radiografías</h2>
       ${d.images.map(i => `<p>${esc(i.kind)} · ${esc(i.filename)} <small>${dt(i.created_at)}</small></p>`).join('') ||
         '<p>Sin archivos registrados. DICOM: integración futura.</p>'}
-      <form id="img-form"><label>Tipo<select id="img-kind"><option>Foto</option><option>Radiografía</option></select></label>
-      <label>Nombre de archivo<input id="img-name" required placeholder="radiografia-46.jpg"></label>
+      <form id="img-form"><label>Tipo<select id="img-kind"><option>Foto</option><option>Radiografía</option><option>Panorámica</option><option>Escaneo</option><option>Documento</option></select></label>
+      <label>Nombre de archivo<input id="img-name" required placeholder="radiografia-46.jpg" accept=".jpg,.jpeg,.png,.webp,.dcm,.pdf"></label>
       <button>Registrar archivo</button><p id="img-error" class="error" hidden></p></form></div>
   </div>
   <h2>Presupuestos del paciente</h2>
@@ -525,7 +617,8 @@ async function openPatient(id) {
     d.budgets.map(b => { const total = Number(b.amount) - Number(b.discount);
       return `<tr><td>${esc(b.folio)}</td><td>${esc(b.concept)}</td><td>${money(total)}</td>
       <td>${money(b.paid)}</td><td>${money(total - b.paid)}</td>
-      <td><button data-print="${b.id}">Imprimir</button></td></tr>`; }).join(''))}`;
+      <td><button data-print="${b.id}">Imprimir</button></td></tr>`; }).join(''))}
+  <div id="unified-record"><p class="muted">Cargando expediente unificado…</p></div>`;
   $('#back').onclick = () => go('pacientes');
   c.querySelectorAll('[data-tooth]').forEach(b =>
     b.onclick = () => { selectedTooth = b.dataset.tooth; openPatient(id); });
@@ -545,6 +638,12 @@ async function openPatient(id) {
   wire('#img-form', '#img-error', () => api(`/api/patients/${id}/images`, { method: 'POST', body: {
     kind: $('#img-kind').value, filename: $('#img-name').value } }));
   bindPrint(c);
+  const recEl = $('#unified-record');
+  if (recEl && window.renderUnifiedRecord) {
+    window.renderUnifiedRecord(recEl, id, p).catch(e => {
+      recEl.innerHTML = `<p class="error">${esc(e.message)}</p>`;
+    });
+  }
 }
 
 // ---------- Presupuestos ----------
@@ -577,6 +676,8 @@ function bindBudgets(c) {
   c.querySelectorAll('[data-pay]').forEach(b => b.onclick = async () => {
     const amount = prompt('Monto del pago:');
     if (!amount) return;
+    if (!(Number(amount) > 0)) { alert('Ingresa un importe válido mayor a cero'); return; }
+    if (!confirm(`¿Confirmas registrar un pago de ${money(Number(amount))}?`)) return;
     try {
       await api(`/api/budgets/${b.dataset.pay}/payments`,
         { method: 'POST', body: { amount: Number(amount), method: 'Tarjeta' } });
@@ -606,6 +707,18 @@ function bindPrint(c) {
 }
 
 loadAccounts();
+(async function loadWhatsappStatus() {
+  try {
+    const r = await fetch('/api/whatsapp/status');
+    const d = await r.json();
+    $('#wa-badge').textContent = d.configured ? 'WhatsApp conectado' : 'WhatsApp no configurado';
+    $('#wa-badge').className = 'badge' + (d.configured ? '' : ' warn');
+    $('#wa-text').textContent = d.configured
+      ? 'Enviamos recordatorios y confirmaciones de citas por WhatsApp.'
+      : 'Los recordatorios por WhatsApp se activarán cuando el centro complete la configuración.';
+    if (d.link) { $('#wa-link').href = d.link; $('#wa-link').hidden = false; }
+  } catch { $('#wa-text').textContent = 'No se pudo consultar el estado de WhatsApp.'; $('#wa-badge').textContent = 'Sin datos'; }
+})();
 if (session) showApp();
 
 // ---------- Landing editorial (solo presentación, sin rutas nuevas) ----------
@@ -746,7 +859,7 @@ if (session) showApp();
     [/especialista|doctor|odontólog/i, 'Somos cinco especialistas: odontología general, ortodoncia, endodoncia, periodoncia e implantología. Sus perfiles están en la sección Especialistas.'],
     [/portal|presupuesto|saldo|pago/i, 'En tu portal del paciente consultas próxima cita, plan de tratamiento, odontograma, presupuestos, pagos y saldos. Entra desde “Portal del paciente”.'],
     [/precio|costo|cuánto/i, 'Cada plan se cotiza tras valoración, con presupuesto claro e imprimible antes de comenzar. Agenda tu valoración para una cifra a tu medida.'],
-    [/humano|persona|equipo|whatsapp|teléfono|contacto/i, 'Te derivo con el equipo: usa “Agendar cita” o la sección Contacto. WhatsApp y correo públicos están pendientes de conexión en esta versión.'],
+    [/humano|persona|equipo|whatsapp|teléfono|contacto/i, 'Te derivo con el equipo: usa “Agendar cita” o la sección Contacto. Para WhatsApp usa el enlace de la sección Contacto cuando esté disponible.'],
     [/dolor|urgencia|emergencia/i, 'Si tienes dolor o una urgencia, contacta de inmediato al equipo por los canales de la clínica o acude a urgencias. Yo no puedo diagnosticar.'],
   ];
   const answer = q => {

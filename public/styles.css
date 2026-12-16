@@ -313,3 +313,13 @@ td button{padding:7px 14px;font-size:.88rem;margin:2px 4px 2px 0}
   th{background:#eee;color:#111} td{color:#111}
   .muted,small{color:#444}
 }
+
+/* Expediente clínico unificado (demo) */
+.record-card{margin-top:16px}
+.record-card .badge{margin:0 4px 6px 0}
+.alerts{background:#FBF0EE;border:1px solid #E4C4BE;color:#8C2F2F;border-radius:12px;padding:12px 16px}
+.sig-wrap{margin:10px 0}
+.sig-pad{width:100%;max-width:520px;height:150px;background:#fff;border:1px dashed var(--gold);
+  border-radius:12px;touch-action:none;cursor:crosshair}
+.check-row{display:grid;grid-template-columns:minmax(220px,1fr) 1fr;gap:8px 16px;align-items:center;margin:6px 0}
+@media(max-width:760px){.check-row{grid-template-columns:1fr}}
